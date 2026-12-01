@@ -1,0 +1,172 @@
+"""Papercut Party server: static files, rooms over WebSocket, WebRTC signaling."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import time
+from pathlib import Path
+
+from aiohttp import WSMsgType, web
+
+from game import LEVEL, Room, new_room_code
+
+PUBLIC = Path(__file__).parent / "public"
+log = logging.getLogger("papercut")
+
+ROOMS = web.AppKey("rooms", dict)
+SOCKETS = web.AppKey("sockets", dict)  # room code -> {player id: ws}
+
+
+async def send(ws: web.WebSocketResponse, msg: dict) -> None:
+    if not ws.closed:
+        try:
+            await ws.send_str(json.dumps(msg))
+        except ConnectionError:
+            pass
+
+
+async def broadcast(app: web.Application, code: str, msg: dict,
+                    exclude: str | None = None) -> None:
+    for pid, ws in list(app[SOCKETS].get(code, {}).items()):
+        if pid != exclude:
+            await send(ws, msg)
+
+
+async def websocket(request: web.Request) -> web.WebSocketResponse:
+    app = request.app
+    ws = web.WebSocketResponse(heartbeat=20, max_msg_size=64 * 1024)
+    await ws.prepare(request)
+    room: Room | None = None
+    pid: str | None = None
+
+    try:
+        async for raw in ws:
+            if raw.type != WSMsgType.TEXT:
+                continue
+            try:
+                msg = json.loads(raw.data)
+                kind = msg["t"]
+            except (ValueError, KeyError, TypeError):
+                await send(ws, {"t": "error", "msg": "bad message"})
+                continue
+
+            if room is None:
+                if kind not in ("create", "join"):
+                    continue
+                rooms = app[ROOMS]
+                if kind == "create":
+                    code = new_room_code(set(rooms))
+                    rooms[code] = Room(code)
+                else:
+                    code = str(msg.get("room", "")).strip().upper()
+                    if code not in rooms:
+                        await send(ws, {"t": "error", "msg": "No room with that code"})
+                        continue
+                try:
+                    player = rooms[code].add_player(msg.get("name"))
+                except ValueError as exc:
+                    await send(ws, {"t": "error", "msg": str(exc)})
+                    continue
+                room, pid = rooms[code], player.id
+                app[SOCKETS].setdefault(code, {})[pid] = ws
+                await send(ws, {"t": "welcome", "you": pid, "level": LEVEL,
+                                "room": room.snapshot()})
+                await broadcast(app, code, {"t": "joined", "player": player.public(),
+                                            "host": room.host}, exclude=pid)
+                continue
+
+            if kind == "pos":
+                try:
+                    room.move(pid, msg["x"], msg["y"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                out = {k: msg[k] for k in ("x", "y", "vx", "vy", "f", "s") if k in msg}
+                out.update(t="pos", id=pid)
+                await broadcast(app, room.code, out, exclude=pid)
+            elif kind == "grab":
+                if room.grab(pid, str(msg.get("id"))):
+                    added = room.fill_coins()
+                    await broadcast(app, room.code, {
+                        "t": "coin", "taken": msg.get("id"), "by": pid,
+                        "score": room.players[pid].score, "added": added})
+            elif kind == "stomp":
+                target = str(msg.get("target"))
+                if room.stomp(pid, target):
+                    await broadcast(app, room.code, {
+                        "t": "bonk", "by": pid, "target": target,
+                        "scores": {p.id: p.score for p in room.players.values()}})
+            elif kind == "start":
+                if pid == room.host and room.state != "playing":
+                    room.start_round()
+                    await broadcast(app, room.code, {"t": "state", "room": room.snapshot()})
+            elif kind == "emote":
+                await broadcast(app, room.code, {"t": "emote", "id": pid,
+                                                 "e": str(msg.get("e", ""))[:4]})
+            elif kind == "signal":
+                target_ws = app[SOCKETS].get(room.code, {}).get(str(msg.get("to")))
+                if target_ws is not None:
+                    await send(target_ws, {"t": "signal", "from": pid,
+                                           "data": msg.get("data")})
+    finally:
+        if room is not None and pid is not None:
+            room.remove_player(pid)
+            socks = app[SOCKETS].get(room.code, {})
+            socks.pop(pid, None)
+            if not room.players:
+                app[ROOMS].pop(room.code, None)
+                app[SOCKETS].pop(room.code, None)
+            else:
+                await broadcast(app, room.code, {"t": "left", "id": pid,
+                                                 "host": room.host})
+    return ws
+
+
+async def round_clock(app: web.Application) -> None:
+    while True:
+        await asyncio.sleep(0.25)
+        now = time.monotonic()
+        for room in list(app[ROOMS].values()):
+            if room.tick(now):
+                await broadcast(app, room.code, {"t": "state", "room": room.snapshot(now)})
+
+
+async def start_clock(app: web.Application):
+    task = asyncio.create_task(round_clock(app))
+    yield
+    task.cancel()
+
+
+async def index(_request: web.Request) -> web.FileResponse:
+    return web.FileResponse(PUBLIC / "index.html")
+
+
+async def health(_request: web.Request) -> web.Response:
+    return web.json_response({"ok": True})
+
+
+def make_app() -> web.Application:
+    app = web.Application()
+    app[ROOMS] = {}
+    app[SOCKETS] = {}
+    app.router.add_get("/", index)
+    app.router.add_get("/healthz", health)
+    app.router.add_get("/ws", websocket)
+    app.router.add_static("/", PUBLIC)
+    app.cleanup_ctx.append(start_clock)
+    return app
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Papercut Party server")
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=8080)
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO)
+    web.run_app(make_app(), host=args.host, port=args.port)
+
+
+if __name__ == "__main__":
+    main()
