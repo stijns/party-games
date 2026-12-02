@@ -59,8 +59,10 @@ $("code").addEventListener("keydown", (e) => { if (e.key === "Enter") $("join-bt
 function connect(hello) {
   const name = $("name").value.trim() || "Snipper";
   localStorage.setItem("pp-name", name);
-  const proto = location.protocol === "https:" ? "wss" : "ws";
-  const ws = new WebSocket(`${proto}://${location.host}/ws`);
+  // Relative to the page so it works behind a path prefix (e.g. /shared/apps/party-games/).
+  const wsUrl = new URL("ws", location.href);
+  wsUrl.protocol = wsUrl.protocol === "https:" ? "wss:" : "ws:";
+  const ws = new WebSocket(wsUrl);
   state.ws = ws;
   ws.onopen = () => ws.send(JSON.stringify({ ...hello, name }));
   ws.onmessage = (ev) => onMessage(JSON.parse(ev.data));
