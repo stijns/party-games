@@ -3,14 +3,24 @@
 ## Shape of the app
 - `server.py` (aiohttp) serves `public/` and the `/ws` WebSocket; `game.py` has rooms, modes,
   themes menu, party points; `bots.py` simulates bots server-side. `Room.update()` runs 20×/s.
+- `scoreboard.py`: all-time board across all rooms (owner asked for "all time across all
+  rooms", identity = "user name + some google account identifier"). JSON at
+  `$DATA_DIR/scoreboard.json` (default `./data/`, git-ignored; tests pass `make_app(tmp_path)`).
+  Key = sha256(account + lowercased name)[:16]. Account = auth-proxy header if present
+  (`ACCOUNT_HEADERS`), else the browser's random `pp-uid` from localStorage. The hosting
+  note says the visitor's identity is NOT passed on, so in practice it's the browser id;
+  if the owner can make the proxy forward an email header it picks that up automatically.
+  `Room.on_round_end(mode, results)` is called from `_award_party_points`; bots and rounds
+  with `started_with < 2` are skipped. Client: `GET scoreboard` (relative), lobby page list
+  + "All time" column on the results card; your row is matched by `pp-key`.
 - Client is plain ES modules, no build step: `public/main.js` (lobby, physics, renderer,
   WebRTC) imports `public/retro.js` (the 16-bit theme's drawing code).
 - Deployed under a path prefix (`/shared/apps/party-games/`): every URL in the client must be
   relative (WebSocket is `new URL("ws", location.href)`). Page needs the trailing slash.
 
-## Game modes (7)
+## Game modes (10)
 - buttons, potato, crown, rain (run 22–24); color, blocks, star (run 27, Mario Party-inspired:
-  Hexagon Heat / Coin Block Blitz / star stealing). Server rules: `_update_<mode>` in
+  Hexagon Heat / Coin Block Blitz / star stealing); rope, bumper, crumble (run 30). Server rules: `_update_<mode>` in
   `game.py`, called from `Room.update()`; bot goals in `_bot_goal`.
 - Adding a mode touches: `MODES` (+ `ELIMINATION` if you can be knocked out), `start_round`,
   `_reset_extras`/`_end_round`, `update`, `snapshot`, `_bot_goal`; client `onMessage`,
@@ -25,8 +35,22 @@
 - Block Party: blocks are non-solid; the client detects a head-bump (vy < 0) and sends
   `bump`; server validates distance + `BUMP_COOLDOWN`. Bots bump in `_update_bots`.
 - Star Chase: star steals happen inside `stomp()`; `bonk_event` carries `star` (holder).
+- Jump Rope: `ROPE_BANDS` are the levels a rope sweeps; higher ones unlock every 2 sweeps
+  (every level must be reachable, or camping up top is safe). Rope starts off-screen
+  (~0.9 s lead) so clients show an arrow. Client extrapolates `state.rope.x` locally.
+  Bots jump via `bot.want_jump` set after `navigate()` in `_update_bots`.
+- Bumper/Crumble pit falls: server sees `y > FALL_Y`; the client falls to H+300 before
+  respawning in these modes so a 20 Hz pos update surely lands in the window. Bots: fall
+  detected where `bot.physics()` returns True. Credit for a KO = `hit_by` within 4 s.
+- Crumble balance: each platform has `CRACK_SECONDS` of standing time (drains only while
+  someone is on it, heals slowly when empty, `crack_level` 1–4 is what clients draw).
+  A "once touched it always falls" version ended every round in ~5 s (all platforms doomed).
+  Tuned with a bot-only sim (4 bots, 6 seeds): rounds last ~13–90 s.
+- Crumble: `room.gone` platforms are skipped in client `step()`, `Bot.physics(gone=)` and
+  `shortest_path(blocked=)`. Client clips gone platforms out of the drawn art (evenodd
+  clip) instead of touching each theme's platform drawing (retro caches it).
 - `Room.update()` clamps dt to 0.1 s: in tests, step time in 0.05 s increments.
-- The results card has 7 mode buttons in 2 rows; the overlay uses `place-items: safe
+- The results card has 10 mode buttons in 3 rows plus 3 tables; the overlay uses `place-items: safe
   center` + overflow auto so a tall card scrolls instead of being cut off.
 
 ## Art themes
@@ -50,15 +74,15 @@
   — otherwise returning players would never see the new default).
 
 ## Testing
-- `python -m pytest` (49 tests). A venv with playwright + chromium exists at `/data/tmp/venv`
+- `python -m pytest` (61 tests). A venv with playwright + chromium exists at `/data/tmp/venv`
   (outside the repo; may not survive). Fake webcam: chromium args
   `--use-fake-ui-for-media-stream --use-fake-device-for-media-stream`.
 - Port 8765 is taken on this machine by something else; use a random high port.
 - `ps`/`pkill` aren't installed; find the server pid via `/proc/*/cmdline`.
 
 ## Ideas not done
-- More Mario Party-style modes: a sweeping "hot rope"/laser to jump over, team 2v2 games,
-  a board-game layer between minigames.
+- More Mario Party-style modes: team 2v2 games, a board-game layer between minigames.
+- Scoreboard: per-mode leaderboards / filters; it's only top 50 by stars.
 - Color Panic and Star Chase draw generic shapes in the retro theme (rects/paths, not
   sprites) except the star and ? block, which are retro.js sprites.
 - Theme-specific sound sets (retro could use harsher square/noise SFX).

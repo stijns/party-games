@@ -29,6 +29,9 @@ const state = {
   banner: null,         // big centre-screen announcement: {text,sub,color,born,dur}
   shake: 0,             // screen shake in pixels, decays every frame
   wave: null,           // pencil rain wave: {gap,width,until}
+  rope: null,           // jump rope: {band,top,bottom,x,dir,speed}
+  debris: [],           // crumble: falling platform chunks
+  key: null,            // my all-time scoreboard key
   nextTick: 0, lastBeep: 0, lastCallBeep: 0,
   lastSend: 0,
 };
@@ -114,6 +117,12 @@ const nameOf = (id) => (id === state.me ? "You" : state.players.get(id)?.name ||
 
 // ---------------------------------------------------------------- lobby
 $("name").value = localStorage.getItem("pp-name") || "";
+// A random id this browser keeps, so the all-time scoreboard knows you (with your name).
+let uid = localStorage.getItem("pp-uid");
+if (!uid) {
+  uid = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
+  localStorage.setItem("pp-uid", uid);
+}
 const urlRoom = new URLSearchParams(location.search).get("room");
 if (urlRoom) $("code").value = urlRoom.toUpperCase();
 
@@ -157,7 +166,7 @@ function connect(hello) {
   wsUrl.protocol = wsUrl.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(wsUrl);
   state.ws = ws;
-  ws.onopen = () => ws.send(JSON.stringify({ ...hello, name }));
+  ws.onopen = () => ws.send(JSON.stringify({ ...hello, name, uid }));
   ws.onmessage = (ev) => onMessage(JSON.parse(ev.data));
   ws.onclose = () => {
     if (state.me) { setStatus("Disconnected — reload to rejoin"); }
@@ -175,6 +184,8 @@ function onMessage(m) {
       break;
     case "welcome":
       state.me = m.you;
+      state.key = m.key || null;
+      if (m.key) localStorage.setItem("pp-key", m.key);
       state.level = m.level;
       state.modes = m.modes || {};
       state.themes = m.themes || {};
@@ -366,6 +377,87 @@ function onMessage(m) {
       announce("⭐ STAR RUSH!", "Double points for the holder", "#ff8fc7");
       sfx("frenzy");
       break;
+    case "rope":
+      state.rope = { band: m.band, top: m.top, bottom: m.bottom, x: m.x, dir: m.dir, speed: m.speed };
+      sfx("wave");
+      break;
+    case "snag": {
+      const p = state.players.get(m.id);
+      if (p) {
+        Object.assign(p, { lives: m.lives, out: m.out, hitAt: performance.now() });
+        p.squash = 1;
+        burst(p.x, p.y - 20, T.rope[0]);
+        popText(p.x, p.y - 90, m.out ? "OUT!" : "SNAGGED! −1 ❤️", "#ff6b5b");
+        if (m.out && m.id !== state.me) announce(`🪢 ${p.name} is out!`, "", "#ffc94a", 1.2);
+      }
+      if (m.id === state.me) {
+        Object.assign(state.local, { stun: 0.4, vx: (m.dir || 1) * 300, vy: -300, ground: false });
+        state.flash = 1; shake(12); retro.glitch(200);
+        if (m.out) announce("🪢 Tripped out!", "Watch the others as a ghost", "#ff6b5b");
+      }
+      sfx("hit");
+      renderStrip();
+      break;
+    }
+    case "rope_done":
+      state.rope = null;
+      setScores(m.scores);
+      break;
+    case "shove": {
+      popText(m.x, m.y - 60, "BUMP!", "#ff9f40");
+      burst(m.x, m.y, "#ffffff");
+      const d = m.a === state.me ? -m.dir : m.b === state.me ? m.dir : 0;
+      if (d) {
+        Object.assign(state.local, { stun: 0.25, vx: d * 560, vy: -260, ground: false });
+        shake(6);
+      }
+      sfx("boing");
+      break;
+    }
+    case "ko": {
+      const p = state.players.get(m.id);
+      setScores(m.scores);
+      if (p) {
+        p.out = m.out;
+        const who = m.by ? `${nameOf(m.by)} KO'd ${m.id === state.me ? "you" : p.name}!` : `${m.id === state.me ? "You" : p.name} fell in!`;
+        flashNotice((state.room.mode === "bumper" ? "🥊 " : "🧱 ") + who);
+        popText(p.x, Math.min(p.y, H - 40) - 40, m.by ? "KO! +2" : m.out ? "OUT!" : "SPLAT!", "#ff6b5b");
+      }
+      if (m.by === state.me) { sfx("steal"); announce("🥊 KO!", "+2", "#ffc94a", 1); }
+      if (m.id === state.me) {
+        shake(10); retro.glitch(250);
+        if (m.out) announce(state.room.mode === "crumble" ? "🧱 You fell!" : "🥊 Knocked out!", "Watch the others as a ghost", "#ff6b5b");
+      }
+      sfx("boom");
+      renderStrip();
+      break;
+    }
+    case "sudden":
+      state.room.sudden = true;
+      announce("☠️ SUDDEN DEATH", "Fall now and you're out", "#ff6b5b", 2);
+      retro.glitch(300);
+      sfx("go");
+      break;
+    case "crack": // level 1..4 = how cracked; 0 = healed
+      if (m.level) state.room.cracks.set(m.index, m.level); else state.room.cracks.delete(m.index);
+      if (m.level > (state.room.cracksPrev?.get(m.index) || 0)) sfx("tick", m.level >= 3, false);
+      (state.room.cracksPrev ||= new Map()).set(m.index, m.level);
+      break;
+    case "crumble": {
+      state.room.cracks.delete(m.index);
+      state.room.gone.add(m.index);
+      const [x, y, w] = state.level.platforms[m.index];
+      for (let i = 0; i < Math.ceil(w / 20); i++) {
+        state.debris.push({ x: x + i * 20, y, vx: (Math.random() - 0.5) * 60, vy: Math.random() * -80,
+                            r: 0, vr: (Math.random() - 0.5) * 4, c: T.plat.tops[m.index % T.plat.tops.length] });
+      }
+      shake(4);
+      sfx("bump");
+      break;
+    }
+    case "restore":
+      state.room.gone.delete(m.index);
+      break;
     case "frenzy":
       state.room.frenzy = true;
       for (const n of m.added) state.coins.set(n.id, { x: n.x, y: n.y, gold: n.gold, born: performance.now() });
@@ -417,7 +509,7 @@ function onMessage(m) {
       }
       if (m.target === state.me) {
         // stunned and shoved away from whoever landed on you
-        Object.assign(state.local, { stun: 0.9, vx: (m.dir || 1) * 520, vy: -420, ground: false });
+        Object.assign(state.local, { stun: 0.9, vx: (m.dir || 1) * 520 * (m.power || 1), vy: -420, ground: false });
         shake(9);
         retro.glitch(120);
       } else if (m.by === state.me) shake(4);
@@ -460,11 +552,14 @@ function applyRoom(room) {
                  panels: room.panels || [], callColor: room.callColor ?? null,
                  callEndsAt: performance.now() + (room.callLeft || 0) * 1000, callLen: room.callLeft || 1,
                  star: room.star || null, starHolder: room.starHolder || null, starRush: !!room.starRush,
+                 sudden: !!room.sudden, gone: new Set(room.gone || []),
+                 cracks: new Map(Object.entries(room.cracks || {}).map(([i, lv]) => [Number(i), lv])),
                  endsAt: performance.now() + room.timeLeft * 1000 };
   state.coins.clear();
   for (const c of room.coins) state.coins.set(c.id, { x: c.x, y: c.y, gold: c.gold, born: performance.now() });
   state.blocks.clear();
   for (const b of room.blocks || []) state.blocks.set(b.id, { x: b.x, y: b.y, lucky: b.lucky, born: performance.now() });
+  state.rope = room.rope || null;
   state.drops.clear();
   for (const d of room.drops || []) state.drops.set(d.id, { x: d.x, y: d.y, speed: d.speed });
   const ended = room.state === "results" && prev === "playing";
@@ -489,6 +584,7 @@ function applyRoom(room) {
   if (ended) {
     for (let i = 0; i < 80; i++) burst(W / 2, H / 3, null, 1);
     state.banner = null; // the results card says who won
+    loadBoard().then(renderOverlay);
     sfx("win");
   }
 }
@@ -641,13 +737,18 @@ function scoreLabel(p) {
   }
   if (mode === "potato" && state.room.state === "playing" && p.out) return `💥 ${p.score}`;
   if (mode === "color" && state.room.state === "playing" && p.out) return `⚡ out · ${p.score}`;
+  if (mode === "rope" && state.room.state === "playing") {
+    return p.out ? `out · ${p.score}` : `${"❤️".repeat(Math.max(0, p.lives ?? 2))} · ${p.score}`;
+  }
+  if ((mode === "bumper" || mode === "crumble") && state.room.state === "playing" && p.out) return `💀 out · ${p.score}`;
   if (mode === "star" && state.room.state === "playing" && state.room.starHolder === p.id) return `⭐ ${p.score} ← has it`;
   return `${modeInfo().icon} ${p.score}${party}`;
 }
 
 const UNITS = { buttons: ["button", "buttons"], potato: ["blast survived", "blasts survived"],
                 crown: ["crown second", "crown seconds"], rain: ["point", "points"],
-                color: ["point", "points"], blocks: ["point", "points"], star: ["point", "points"] };
+                color: ["point", "points"], blocks: ["point", "points"], star: ["point", "points"],
+                rope: ["point", "points"], bumper: ["point", "points"], crumble: ["point", "points"] };
 
 // Host controls (game picker and bots) shown in the lobby and results cards.
 function hostControls(isHost) {
@@ -725,6 +826,7 @@ function renderOverlay() {
       <div class="tables">
         <div><h3>This round</h3><ol class="round"></ol></div>
         <div><h3>⭐ Party standings</h3><ol class="party"></ol></div>
+        <div><h3>🏆 All time</h3><ol class="alltime"></ol></div>
       </div>
       <p>${isHost ? "Pick the next game and press <b>Play again</b>." : "Waiting for the host…"}</p></div>`;
     ov.querySelector(".win-title").textContent = title;
@@ -747,11 +849,55 @@ function renderOverlay() {
       li.textContent = `${p.name}${p.bot ? " 🤖" : ""} — ${p.party || 0} ⭐`;
       ov.querySelector(".party").append(li);
     }
+    fillBoard(ov.querySelector(".alltime"), 5);
   }
   ov.querySelector(".card").append(hostControls(isHost));
   // The overlay itself lets clicks through; only its card (with the host controls) takes them.
   ov.style.pointerEvents = "none";
 }
+
+// ---------------------------------------------------------------- all-time scoreboard
+// Shared by every room and kept on the server across deploys (see scoreboard.py).
+state.board = null;
+async function loadBoard() {
+  try {
+    const res = await fetch("scoreboard", { cache: "no-store" });
+    if (res.ok) state.board = await res.json();
+  } catch { /* offline: keep the last one */ }
+  return state.board;
+}
+
+// Top `limit` players, plus your own row if you're further down.
+function fillBoard(ol, limit) {
+  if (!ol) return;
+  ol.textContent = "";
+  const rows = state.board?.top || [];
+  const mine = state.key || localStorage.getItem("pp-key");
+  if (!rows.length) {
+    const li = document.createElement("li");
+    li.className = "empty";
+    li.textContent = state.board ? "No rounds yet. Play one with a friend or a bot!" : "…";
+    ol.append(li);
+    return;
+  }
+  rows.forEach((r, i) => {
+    if (i >= limit && r.key !== mine) return;
+    const li = document.createElement("li");
+    li.value = i + 1;
+    li.classList.toggle("me", r.key === mine);
+    const fav = r.fav && state.modes[r.fav] ? ` ${state.modes[r.fav].icon}` : "";
+    li.textContent = `${r.name}${r.tag ? ` #${r.tag}` : ""} — ${r.stars} ⭐ · ${r.wins} 🏆${fav}`;
+    li.title = `${r.rounds} rounds · ${r.wins} wins · ${r.podiums} podiums`;
+    ol.append(li);
+  });
+}
+
+async function showLobbyBoard() {
+  await loadBoard();
+  fillBoard($("board-list"), 10);
+  if (state.board) $("board-meta").textContent = `${state.board.rounds} round${state.board.rounds === 1 ? "" : "s"} · ${state.board.players} player${state.board.players === 1 ? "" : "s"}`;
+}
+showLobbyBoard();
 
 function escapeHtml(s) {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -818,16 +964,19 @@ function step(dt) {
   b.y += b.vy * dt;
   b.ground = false;
   if (b.vy >= 0) {
-    for (const [px, py, pw] of state.level.platforms) {
+    for (const [i, [px, py, pw]] of state.level.platforms.entries()) {
+      if (state.room.gone.has(i)) continue; // Crumble: fallen platforms
+
       const bottom = b.y + PH / 2;
       if (b.x + PW / 2 > px && b.x - PW / 2 < px + pw && prevBottom <= py + 1 && bottom >= py) {
         b.y = py - PH / 2; b.vy = 0; b.ground = true;
       }
     }
   }
-  if (b.y > H + 120) respawn();
-
   const playing = state.room.state === "playing";
+  // In the pit games, fall a bit further so the server surely sees you go in.
+  if (b.y > H + (playing && (state.room.mode === "bumper" || state.room.mode === "crumble") ? 300 : 120)) respawn();
+
   const meOut = !!state.players.get(state.me)?.out;
   // buttons
   if (playing && state.room.mode === "buttons") {
@@ -902,6 +1051,7 @@ const THEMES = {
     weather: null,
     panels: [["RED", "#ff6b5b"], ["BLUE", "#4aa3ff"], ["GREEN", "#5fcf6b"], ["YELLOW", "#ffc94a"]],
     block: { fill: "#ffc94a", edge: "#c98a1a", mark: "#2b2233" },
+    rope: ["#ff6b5b", "#fffaf0"], ropeWord: "rope",
     canvasBg: "#bfe6df",
   },
   winter: {
@@ -918,6 +1068,7 @@ const THEMES = {
     weather: "snow",
     panels: [["RED", "#ff6b6b"], ["BLUE", "#7fb8ff"], ["GREEN", "#5fcf6b"], ["GOLD", "#ffdf3a"]],
     block: { fill: "#ff6b6b", edge: "#b23a3a", mark: "#ffffff", gift: true },
+    rope: ["#e8323c", "#ffffff"], ropeWord: "candy rope",
     canvasBg: "#2a3170",
   },
   // 16-bit "Pixel Riot": drawn by retro.js on a 3px grid (see `pixel`).
@@ -930,6 +1081,7 @@ const THEMES = {
     confetti: [retro.NEON.pink, retro.NEON.cyan, retro.NEON.yellow, retro.NEON.lime, "#ffffff"],
     weather: "embers",
     panels: [["PINK", retro.NEON.pink], ["CYAN", retro.NEON.cyan], ["LIME", retro.NEON.lime], ["YELLOW", retro.NEON.yellow]],
+    rope: [retro.NEON.red, "#ffffff"], ropeWord: "laser",
     canvasBg: "#06021a",
   },
 };
@@ -1089,7 +1241,104 @@ function paperBlob(path, fill, outline = 3) {
   ctx.fillStyle = fill; ctx.fill();
 }
 
+// Crumble: fallen platforms are clipped out (with a faint outline where they'll come
+// back), cracking ones shake a little and get cracks drawn over them.
 function drawPlatforms(t) {
+  const gone = state.room.gone, cracks = state.room.cracks;
+  if (!gone.size && !cracks.size) { drawPlatformArt(t); return; }
+  ctx.save();
+  if (gone.size) {
+    ctx.beginPath();
+    ctx.rect(0, 0, W, H);
+    for (const i of gone) { const [x, y, w, h] = state.level.platforms[i]; ctx.rect(x - 8, y - 12, w + 16, h + 40); }
+    ctx.clip("evenodd");
+  }
+  drawPlatformArt(t);
+  ctx.restore();
+  for (const i of gone) {
+    const [x, y, w, h] = state.level.platforms[i];
+    ctx.save();
+    ctx.globalAlpha = 0.35 + 0.2 * Math.sin(t / 200);
+    ctx.setLineDash([6, 6]); ctx.lineWidth = 2; ctx.strokeStyle = T.pixel ? retro.NEON.cyan : INK();
+    ctx.strokeRect(x, y, w, Math.min(h, 22));
+    ctx.restore();
+  }
+  for (const [i, level] of cracks) {
+    if (gone.has(i)) continue;
+    const [x, y, w, h] = state.level.platforms[i];
+    const k = level / 4;
+    ctx.save();
+    if (level >= 4) ctx.translate((Math.random() - 0.5) * 4, 0);
+    ctx.globalAlpha = 0.25 + 0.35 * k * (Math.floor(t / 90) % 2 ? 1 : 0.6);
+    ctx.fillStyle = "#ff3b3b"; ctx.fillRect(x, y, w, Math.min(h, 22));
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = T.pixel ? "#ffffff" : INK(); ctx.lineWidth = T.pixel ? 3 : 2;
+    const n = 2 + Math.round(k * 4);
+    for (let c = 0; c < n; c++) {
+      let cx = x + (c + 0.5) * (w / n), cy = y;
+      ctx.beginPath(); ctx.moveTo(cx, cy);
+      for (let s = 0; s < 3; s++) { cx += (rand(i * 17 + c * 5 + s) - 0.5) * 18; cy += 6; ctx.lineTo(cx, cy); }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+function drawDebris(dt) {
+  state.debris = state.debris.filter((d) => d.y < H + 40);
+  for (const d of state.debris) {
+    d.vy += 1400 * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.r += d.vr * dt;
+    ctx.save(); ctx.translate(d.x + 9, d.y + 8); ctx.rotate(T.pixel ? 0 : d.r);
+    ctx.fillStyle = INK(); ctx.fillRect(-10, -9, 20, 18);
+    ctx.fillStyle = T.pixel ? d.c : (T.plat.small || d.c); ctx.fillRect(-8, -7, 16, 14);
+    ctx.fillStyle = d.c; ctx.fillRect(-8, -7, 16, 4);
+    ctx.restore();
+  }
+}
+
+// Jump Rope: the danger level glows across the whole stage, an arrow warns where the
+// rope comes in, and the rope itself is a striped (or laser) bar with a motion trail.
+function drawRope(t, dt) {
+  const r = state.rope;
+  if (!r || state.room.state !== "playing" || state.room.mode !== "rope") return;
+  r.x += r.dir * r.speed * dt;
+  const top = r.top - 6, h = r.bottom - r.top + 6;
+  const [main, stripe] = T.rope;
+  ctx.save();
+  ctx.globalAlpha = 0.12 + 0.06 * Math.sin(t / 80);
+  ctx.fillStyle = main; ctx.fillRect(0, top, W, h);
+  ctx.restore();
+  if (r.dir > 0 ? r.x > W + 20 : r.x < -20) return; // gone past
+  if (r.dir > 0 ? r.x < 0 : r.x > W) { // not in yet: warning arrow at the edge it comes from
+    const ex = r.dir > 0 ? 26 : W - 26;
+    if (Math.floor(t / 120) % 2) say(r.dir > 0 ? "▶▶" : "◀◀", ex, top + h / 2 + 8, 26, main);
+    return;
+  }
+  ctx.save();
+  for (let k = 4; k >= 1; k--) { // trail
+    ctx.globalAlpha = 0.12 * (5 - k) / 4;
+    ctx.fillStyle = main;
+    ctx.fillRect(r.x - r.dir * k * 14 - 5, top, 10, h);
+  }
+  ctx.globalAlpha = 1;
+  if (T.pixel) {
+    const x = Math.round(r.x / 3) * 3;
+    ctx.fillStyle = "rgba(255,32,80,.35)"; ctx.fillRect(x - 12, top - 6, 24, h + 12);
+    ctx.fillStyle = main; ctx.fillRect(x - 6, top - 3, 12, h + 6);
+    ctx.fillStyle = stripe; ctx.fillRect(x - 3, top, 6, h);
+    for (let y = top; y < top + h; y += 9) if (Math.random() < 0.5) ctx.fillRect(x + (Math.random() < 0.5 ? -12 : 9), y, 3, 3);
+  } else {
+    ctx.fillStyle = INK(); ctx.fillRect(r.x - 7, top - 2, 14, h + 4);
+    ctx.fillStyle = main; ctx.fillRect(r.x - 5, top, 10, h);
+    ctx.fillStyle = stripe;
+    for (let y = top + ((t / 30) % 12); y < top + h - 4; y += 12) {
+      ctx.beginPath(); ctx.moveTo(r.x - 5, y); ctx.lineTo(r.x + 5, y + 5); ctx.lineTo(r.x + 5, y + 9); ctx.lineTo(r.x - 5, y + 4); ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function drawPlatformArt(t) {
   if (T.pixel) { retro.drawPlatforms(ctx, t, W, H, state.level.platforms); return; }
   state.level.platforms.forEach(([x, y, w, h], i) => {
     const big = h > 30;
@@ -1756,6 +2005,15 @@ function hudText(left) {
     }
     case "blocks":
       return `${clock} — ❓ jump into the ? blocks from below!`;
+    case "rope":
+      if (me?.out) return `🪢 You're out — ${alive} left`;
+      return `${clock} — 🪢 jump the ${T.ropeWord}! ${alive} left`;
+    case "bumper":
+      if (me?.out) return `💀 You're out — ${alive} left`;
+      return `${clock} — 🥊 ${r.sudden ? "SUDDEN DEATH: don't fall!" : "bump them into the pit!"}`;
+    case "crumble":
+      if (me?.out) return `🧱 You fell — ${alive} left`;
+      return `${clock} — 🧱 keep moving, the floor is crumbling! ${alive} left`;
     case "star": {
       const x2 = r.starRush ? " (×2!)" : "";
       if (r.starHolder === state.me) return `${clock} — ⭐ You have the star${x2}! Run!`;
@@ -1818,6 +2076,7 @@ function loop(t) {
   drawWave(t);
   drawHill(t);
   drawPlatforms(t);
+  drawDebris(dt);
   drawPanels(t);
   drawBlocks(t);
   drawCoins(t);
@@ -1826,6 +2085,7 @@ function loop(t) {
   for (const p of sorted) drawPlayer(p, t, p.id === state.me);
   drawStarHolder(t);
   drawDrops(dt);
+  drawRope(t, dt);
   drawBooms(t);
   drawWeather(t, dt);
   drawConfetti(dt);

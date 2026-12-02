@@ -274,3 +274,13 @@ body[data-theme="retro"] .polaroid .frame { border-color: #0b0614; color: #0b061
 body[data-theme="retro"] .polaroid.me { border-color: var(--mustard); }
 body[data-theme="retro"] .tables li.me { text-decoration-color: var(--mustard); }
 body[data-theme="retro"] .touch button { border-radius: 0; background: #0b0220; color: var(--ink); border-color: var(--teal); }
+
+/* all-time scoreboard (lobby page and results card) */
+.card.board { flex-direction: column; align-items: stretch; gap: 6px; margin-top: 1.6rem;
+  width: min(520px, 92vw); transform: rotate(.4deg); }
+.board h2 { margin: 0; text-align: center; }
+.board-meta { margin: 0; text-align: center; opacity: .7; font-size: .9rem; }
+.board ol { margin: 0; padding-left: 2.2em; font-size: 1.05rem; line-height: 1.5; }
+.board li.me, .tables li.me { font-weight: bold; text-decoration: underline wavy var(--coral); }
+li.empty { list-style: none; opacity: .7; }
+body[data-theme="retro"] .board li.me { text-decoration-color: var(--mustard); }

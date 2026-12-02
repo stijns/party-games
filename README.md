@@ -7,7 +7,7 @@ turns on their webcam and **their face becomes their character's head**, so it
 feels like you're playing in the same room.
 
 - Make a room, share the 4-letter code (or the `?room=CODE` link), and up to 8 people join.
-- The host picks one of seven party games (inspired by Mario Party minigames) before each round:
+- The host picks one of ten party games (inspired by Mario Party minigames) before each round:
   - 🔘 **Button Snatch**: grab as many sewing buttons as you can in 90 seconds.
     Land on someone's head to steal one. Now and then a sparkly **golden button**
     (worth 3) appears, and the last 15 seconds are a **button frenzy** with a fuller board.
@@ -35,9 +35,26 @@ feels like you're playing in the same room.
     last 20 s, the **Star Rush**). Stomp whoever has it to steal it; the holder runs a
     little slower and is safe for a moment after grabbing it. Fall in the pit and the
     star flies off somewhere else.
+  - 🪢 **Jump Rope**: a rope (a laser in Pixel Riot) sweeps across one level of the stage,
+    first the floor, later the platforms too, faster each time. An arrow warns where it
+    comes in. Jump it! Two hits and you're out; +1 per sweep survived, +3 for the last one up.
+  - 🥊 **Bumper Brawl** (think Bumper Balls): stomps shove much harder and walking into
+    someone bumps you both apart. Knock a rival into the pit within 4 s of shoving them
+    for +2; jump in by yourself and lose 1. The last 20 s are **Sudden Death**: fall and
+    you're out.
+  - 🧱 **Crumble**: a platform cracks as soon as someone stands on it and falls 1.4 s later
+    (the floor holds 2.4 s), then comes back after 5 s. Fall in the pit and you're out.
+    +1 per second alive, +3 for the last one standing.
 - Land on heads to stun people and **knock them back** in every game. Knocked-out players watch as ghosts.
 - **Party standings**: 1st/2nd/3rd place in a round earn 3/2/1 ⭐, and the stars add up
   over the session. The results card shows the round and the overall standings.
+- **All-time scoreboard**: every round in every room adds to a shared, permanent board
+  (⭐ party points, wins, podiums), shown on the front page and on the results card. It's
+  stored in `$DATA_DIR/scoreboard.json` (default `./data/`, git-ignored), so it survives
+  deploys. A player is their **name + an account id**: the signed-in account if the proxy
+  passes one on (`X-Forwarded-Email` and similar headers, see `scoreboard.py`), otherwise a
+  random id the browser keeps in localStorage. Only a hash of the two is stored. Bots and
+  rounds played alone don't count.
 - Juice: synthesized sound effects (WebAudio, no files; there's a Sound on/off button),
   screen shake, floating "+1 / BONK! / STOLEN!" text and big cut-paper announcements.
 - **Bots**: the host can add or remove bots (🤖) between rounds to fill the room up to 8.

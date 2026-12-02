@@ -6,8 +6,8 @@ from server import ROOMS, make_app
 
 
 @pytest.fixture
-async def client(aiohttp_client):
-    return await aiohttp_client(make_app())
+async def client(aiohttp_client, tmp_path):
+    return await aiohttp_client(make_app(tmp_path))
 
 
 async def test_serves_index_and_assets(client):
@@ -78,7 +78,7 @@ async def test_host_picks_mode_and_adds_bots(client):
     await a.send_json({"t": "create", "name": "Ann"})
     welcome = await a.receive_json()
     assert set(welcome["modes"]) == {"buttons", "potato", "crown", "rain",
-                                     "color", "blocks", "star"}
+                                     "color", "blocks", "star", "rope", "bumper", "crumble"}
     assert welcome["room"]["mode"] == "buttons"
 
     await a.send_json({"t": "mode", "mode": "potato"})
@@ -150,5 +150,57 @@ async def test_host_picks_art_theme(client):
     await a.send_json({"t": "theme", "theme": "paper"})
     st = await b.receive_json()
     assert st["t"] == "state" and st["room"]["theme"] == "paper"
+    await a.close()
+    await b.close()
+
+
+async def test_all_time_scoreboard_across_rooms_and_restarts(aiohttp_client, tmp_path):
+    client = await aiohttp_client(make_app(tmp_path))
+    keys = {}
+    for room_no in range(2):
+        a = await client.ws_connect("/ws")
+        await a.send_json({"t": "create", "name": "Ann", "uid": "browser-ann-123"})
+        welcome = await a.receive_json()
+        keys.setdefault("ann", welcome["key"])
+        assert welcome["key"] == keys["ann"]  # same name + same id = same player
+        code = welcome["room"]["code"]
+        b = await client.ws_connect("/ws")
+        await b.send_json({"t": "join", "room": code, "name": "Bob", "uid": "browser-bob-456"})
+        keys["bob"] = (await b.receive_json())["key"]
+        room = client.server.app[ROOMS][code]
+        room.add_bot()
+        room.start_round(now=0)
+        ann, bob = (p for p in room.players.values() if not p.bot)
+        ann.score, bob.score = 5, 2
+        room.tick(now=10_000)
+        await a.close()
+        await b.close()
+
+    board = await (await client.get("/scoreboard")).json()
+    assert board["rounds"] == 2 and board["players"] == 2  # bots are never recorded
+    top = board["top"]
+    assert [r["name"] for r in top] == ["Ann", "Bob"]
+    assert top[0]["key"] == keys["ann"] and top[0]["stars"] == 6 and top[0]["wins"] == 2
+    assert top[1]["stars"] == 4 and top[1]["wins"] == 0 and top[1]["podiums"] == 2
+    assert top[0]["fav"] == "buttons"
+
+    # it's on disk: a fresh server (a redeploy) still has it
+    again = await aiohttp_client(make_app(tmp_path))
+    assert (await (await again.get("/scoreboard")).json())["top"][0]["stars"] == 6
+
+    # a different browser with the same name is a different player
+    c = await again.ws_connect("/ws")
+    await c.send_json({"t": "create", "name": "Ann", "uid": "someone-else-789"})
+    assert (await c.receive_json())["key"] != keys["ann"]
+    await c.close()
+
+
+async def test_account_header_wins_over_browser_id(client):
+    a = await client.ws_connect("/ws", headers={"X-Forwarded-Email": "ann@example.com"})
+    await a.send_json({"t": "create", "name": "Ann", "uid": "browser-one-111"})
+    k1 = (await a.receive_json())["key"]
+    b = await client.ws_connect("/ws", headers={"X-Forwarded-Email": "ANN@example.com"})
+    await b.send_json({"t": "create", "name": "ann", "uid": "browser-two-222"})
+    assert (await b.receive_json())["key"] == k1
     await a.close()
     await b.close()

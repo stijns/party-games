@@ -16,6 +16,7 @@ import random
 import string
 import time
 from dataclasses import dataclass, field
+from typing import Callable
 
 from bots import BOT_NAMES, JUMP_V, PH, PW, RUN, Bot
 
@@ -68,6 +69,27 @@ BUMP_COOLDOWN = 0.35
 STAR_SLOW = 0.9       # the holder runs a bit slower so people can catch up
 STAR_GRACE = 1.2      # a fresh holder can't be robbed straight away
 STAR_RUSH = 20.0      # the last seconds score double
+# Jump Rope: a rope sweeps across one level of the stage; jump it or lose a life
+ROPE_LIVES = 2
+ROPE_FIRST = 2.5
+# (top, bottom) of each level a rope can sweep: floor, low, middle, high and top platforms
+ROPE_BANDS = ((440, 500), (330, 390), (240, 300), (160, 220), (90, 150))
+# Bumper Brawl: shoves are much harder; knock people into the pit
+BUMPER_POWER = 1.7    # knockback multiplier
+SHOVE_RADIUS = 40     # side bump: bodies this close sideways (and level) shove each other
+SHOVE_SPEED = 560
+SHOVE_COOLDOWN = 0.6
+KO_POINTS = 2
+KO_CREDIT = 4.0       # a fall counts as your knockout if you shoved them this recently
+SUDDEN_DEATH = 20.0   # the last seconds: fall and you're out
+FALL_Y = HEIGHT + 60  # below this you've fallen in the pit
+# Crumble: platforms crack under your feet, fall, and come back later. Each platform
+# holds this many seconds of standing on it (by anyone), then it falls.
+CRUMBLE_START = 2.5   # nothing cracks before this (time to look around)
+CRACK_SECONDS = 1.8
+FLOOR_CRACK_SECONDS = 2.8
+CRACK_HEAL = 0.07     # an empty cracked platform heals this fraction of itself per second
+GONE_SECONDS = 4.0
 # Party standings: points for 1st/2nd/3rd place in each round, kept across rounds.
 PARTY_POINTS = (3, 2, 1)
 
@@ -93,10 +115,19 @@ MODES = {
     "star": {"name": "Star Chase", "icon": "\u2b50", "seconds": 75,
              "blurb": "Grab the star and hold on: it scores every second, double in the last "
                       "20. Stomp whoever has it to steal it."},
+    "rope": {"name": "Jump Rope", "icon": "\U0001faa2", "seconds": 90,
+             "blurb": "A rope sweeps across the floor, then the platforms, faster and faster. "
+                      "Jump it! Two hits and you're out."},
+    "bumper": {"name": "Bumper Brawl", "icon": "\U0001f94a", "seconds": 90,
+               "blurb": "Every bump is a big shove. Knock rivals into the pit for 2 points. "
+                        "Last 20 seconds: Sudden Death, no coming back."},
+    "crumble": {"name": "Crumble", "icon": "\U0001f9f1", "seconds": 90,
+                "blurb": "Platforms crack under your feet and fall. Keep hopping; fall in the "
+                         "pit and you're out. Last one standing wins."},
 }
 
 # Modes where you can be knocked out (latecomers watch as ghosts).
-ELIMINATION = ("potato", "rain", "color")
+ELIMINATION = ("potato", "rain", "color", "rope", "crumble")
 
 # Art themes. The host picks one for the room; every client draws the level in it.
 # The drawing itself lives in public/main.js (THEMES); this is just the menu.
@@ -176,6 +207,10 @@ class Player:
     party: int = 0         # party standings, kept across rounds
     knock: int = 1         # direction of the last shove this player got
     stolen: bool = False   # did the last stomp on this player steal a point?
+    key: str | None = None  # all-time scoreboard identity (humans only)
+    falling: bool = False   # in the pit right now (Bumper Brawl / Crumble)
+    hit_by: str | None = None  # who shoved this player last, and when
+    hit_at: float = -100.0
 
     def public(self) -> dict:
         return {"id": self.id, "name": self.name, "color": self.color,
@@ -230,6 +265,19 @@ class Room:
     star_grace: float = 0.0
     star_rush: bool = False
     _star_clock: float = 0.0
+    # Jump Rope
+    rope: dict | None = None      # {band, x, dir, speed, starts}
+    rope_next: float = 0.0
+    ropes: int = 0
+    # Bumper Brawl
+    sudden: bool = False
+    last_shove: dict[tuple[str, str], float] = field(default_factory=dict)
+    # Crumble
+    cracks: dict[int, float] = field(default_factory=dict)  # platform -> standing time left
+    crack_level: dict[int, int] = field(default_factory=dict)  # platform -> 1..4 (for drawing)
+    gone: dict[int, float] = field(default_factory=dict)    # platform -> comes back at
+    # called with (mode, results) when a round ends; results are humans with a scoreboard key
+    on_round_end: Callable[[str, list[dict]], None] | None = None
     _block_seq: int = 0
     round_started: float = 0.0
     started_with: int = 0
@@ -239,7 +287,7 @@ class Room:
     _survive_clock: float = 0.0
 
     # -- membership -------------------------------------------------------
-    def add_player(self, name: str, bot: bool = False) -> Player:
+    def add_player(self, name: str, bot: bool = False, key: str | None = None) -> Player:
         if len(self.players) >= MAX_PLAYERS:
             raise ValueError("room is full")
         used = {p.color for p in self.players.values()}
@@ -248,7 +296,8 @@ class Room:
                       for _ in range(8))
         idx = len(self.players) % len(SPAWNS)
         x, y = SPAWNS[idx]
-        player = Player(id=pid, name=clean_name(name), color=color, x=x, y=y, bot=bot)
+        player = Player(id=pid, name=clean_name(name), color=color, x=x, y=y, bot=bot,
+                        key=None if bot else key)
         # Joining mid-way through an elimination game: watch as a ghost.
         player.out = self.state == "playing" and self.mode in ELIMINATION
         self.players[pid] = player
@@ -317,7 +366,8 @@ class Room:
         spawns = SPAWNS[:]
         self.rng.shuffle(spawns)
         for i, p in enumerate(self.players.values()):
-            p.score, p.out, p.lives = 0, False, LIVES
+            p.score, p.out, p.lives = 0, False, ROPE_LIVES if self.mode == "rope" else LIVES
+            p.falling, p.hit_by = False, None
             p.safe_until, p.hill_time = 0.0, 0.0
             if p.id in self.bots:
                 x, y = spawns[i % len(spawns)]
@@ -341,6 +391,8 @@ class Room:
                 self._new_block()
         elif self.mode == "star":
             self._drop_star()
+        elif self.mode == "rope":
+            self.rope_next = now + ROPE_FIRST
 
     def _reset_extras(self) -> None:
         self.panels, self.call_color, self.calls = [], None, 0
@@ -348,6 +400,11 @@ class Room:
         self.last_bump.clear()
         self.star, self.star_holder, self.star_rush = None, None, False
         self._star_clock = 0.0
+        self.rope, self.ropes, self.sudden = None, 0, False
+        self.last_shove.clear()
+        self.cracks.clear()
+        self.crack_level.clear()
+        self.gone.clear()
 
     def _end_round(self) -> None:
         self.state = "results"
@@ -360,15 +417,33 @@ class Room:
         self._award_party_points()
 
     def _award_party_points(self) -> None:
-        """1st/2nd/3rd place in the round earn party points (ties share a place)."""
+        """1st/2nd/3rd place in the round earn party points (ties share a place).
+
+        Then hands the humans' results to `on_round_end` (the all-time
+        scoreboard), unless they played alone.
+        """
         ranked = sorted((p for p in self.players.values() if p.score > 0),
                         key=lambda p: -p.score)
         place = 0
+        places: dict[str, tuple[int, int]] = {}
         for i, p in enumerate(ranked):
             if i and p.score < ranked[i - 1].score:
                 place = i
-            if place < len(PARTY_POINTS):
-                p.party += PARTY_POINTS[place]
+            gain = PARTY_POINTS[place] if place < len(PARTY_POINTS) else 0
+            p.party += gain
+            places[p.id] = (place, gain)
+        if self.on_round_end is None or self.started_with < 2:
+            return
+        results = [{"key": p.key, "name": p.name, "score": p.score,
+                    "place": places.get(p.id, (None, 0))[0],
+                    "party": places.get(p.id, (None, 0))[1]}
+                   for p in self.humans() if p.key]
+        if results:
+            try:
+                self.on_round_end(self.mode, results)
+            except Exception:  # never let bookkeeping break the game
+                import logging
+                logging.getLogger("papercut").exception("recording the round failed")
 
     def tick(self, now: float | None = None) -> bool:
         """Advance the round clock. Returns True when the round just ended."""
@@ -457,16 +532,23 @@ class Room:
             b.stolen = True
         # Shove the victim away from the stomper (humans do this on their own client).
         b.knock = (1 if b.x > a.x else -1) if abs(b.x - a.x) > 1 else self.rng.choice((-1, 1))
+        b.hit_by, b.hit_at = a.id, now
+        power = self.knock_power()
         body = self.bots.get(b.id)
         if body is not None:
-            body.knock(b.knock * KNOCKBACK, -KNOCK_UP)
+            body.knock(b.knock * KNOCKBACK * power, -KNOCK_UP)
         return True
+
+    def knock_power(self) -> float:
+        return BUMPER_POWER if self.mode == "bumper" else 1.0
 
     def bonk_event(self, pid: str, target: str) -> dict:
         """The message to broadcast after a successful stomp."""
         b = self.players[target]
         msg = {"t": "bonk", "by": pid, "target": target, "dir": b.knock,
                "stole": b.stolen, "scores": self.scores()}
+        if self.knock_power() != 1.0:
+            msg["power"] = self.knock_power()
         if self.mode == "star":
             msg["star"] = self.star_holder
         return msg
@@ -749,6 +831,175 @@ class Room:
                 holder.score += 1
                 events.append({"t": "scores", "scores": self.scores()})
 
+    # Shared by the elimination games -------------------------------------------
+    def _last_standing(self, now: float, events: list) -> bool:
+        """End the round (with a bonus for the survivor) once one player is left."""
+        left = self.active()
+        if self.started_with > 1 and len(left) <= 1:
+            for p in left:
+                p.score += SURVIVOR_BONUS
+            self._end_round()
+            events.append({"t": "state", "room": self.snapshot(now)})
+            return True
+        return False
+
+    def _survive_points(self, dt: float, events: list) -> None:
+        self._survive_clock += dt
+        if self._survive_clock >= 1.0:
+            self._survive_clock -= 1.0
+            for p in self.active():
+                p.score += 1
+            events.append({"t": "scores", "scores": self.scores()})
+
+    # Jump Rope ----------------------------------------------------------------
+    def _new_rope(self, now: float, events: list) -> None:
+        self.ropes += 1
+        n = self.ropes
+        # floor first, then higher levels join in, so nowhere stays safe for long
+        band = self.rng.randrange(min(len(ROPE_BANDS), 1 + max(0, n - 1) // 2))
+        d = self.rng.choice((-1, 1))
+        speed = float(min(900, 360 + 40 * n))
+        lead = speed * 0.9 + 40  # starts off-screen so the warning shows for ~0.9 s
+        x = -lead if d > 0 else WIDTH + lead
+        self.rope = {"band": band, "x": x, "dir": d, "speed": speed}
+        top, bottom = ROPE_BANDS[band]
+        events.append({"t": "rope", "band": band, "top": top, "bottom": bottom,
+                       "x": round(x, 1), "dir": d, "speed": speed})
+
+    def rope_hits(self, p: Player, prev_x: float, x: float) -> bool:
+        top, bottom = ROPE_BANDS[self.rope["band"]]
+        if not (p.y + PH / 2 > top + 4 and p.y - PH / 2 < bottom):
+            return False
+        lo, hi = min(prev_x, x), max(prev_x, x)
+        return lo - PW / 2 + 6 <= p.x <= hi + PW / 2 - 6
+
+    def _update_rope(self, now: float, dt: float, events: list) -> None:
+        if self.rope is None:
+            if now >= self.rope_next:
+                self._new_rope(now, events)
+            return
+        r = self.rope
+        prev = r["x"]
+        r["x"] += r["dir"] * r["speed"] * dt
+        if -20 <= r["x"] <= WIDTH + 20 or -20 <= prev <= WIDTH + 20:
+            for p in self.active():
+                if now < p.safe_until or not self.rope_hits(p, prev, r["x"]):
+                    continue
+                p.lives -= 1
+                p.safe_until = now + HIT_GRACE
+                p.out = p.lives <= 0
+                p.hit_by, p.hit_at = None, now
+                events.append({"t": "snag", "id": p.id, "lives": p.lives, "out": p.out,
+                               "dir": r["dir"]})
+                body = self.bots.get(p.id)
+                if body is not None:
+                    body.knock(r["dir"] * 300, -300)
+        if (r["dir"] > 0 and r["x"] > WIDTH + 40) or (r["dir"] < 0 and r["x"] < -40):
+            self.rope = None
+            self.rope_next = now + max(0.4, 1.5 - 0.06 * self.ropes)
+            for p in self.active():
+                p.score += 1
+            events.append({"t": "rope_done", "scores": self.scores()})
+            self._last_standing(now, events)
+
+    # Bumper Brawl / Crumble: falling in the pit ------------------------------------
+    def _check_falls(self, now: float, events: list) -> None:
+        for p in list(self.players.values()):
+            if self.state != "playing":
+                return
+            if p.bot:
+                continue  # bots are checked in _update_bots, where they respawn
+            if p.falling and p.y < HEIGHT - 20:
+                p.falling = False
+            elif not p.falling and not p.out and p.y > FALL_Y:
+                self._fell(p, now, events)
+
+    def _fell(self, p: Player, now: float, events: list) -> None:
+        p.falling = True
+        by = None
+        if self.mode == "bumper":
+            q = self.players.get(p.hit_by or "")
+            if q is not None and q is not p and now - p.hit_at <= KO_CREDIT:
+                by = q.id
+                q.score += KO_POINTS
+            else:
+                p.score = max(0, p.score - 1)  # jumped in by yourself
+            p.out = self.sudden
+        else:  # crumble
+            p.out = True
+        p.hit_by = None
+        events.append({"t": "ko", "id": p.id, "by": by, "out": p.out,
+                       "scores": self.scores()})
+        if p.out:
+            self._last_standing(now, events)
+
+    def _update_bumper(self, now: float, events: list) -> None:
+        if not self.sudden and self.round_ends - now <= SUDDEN_DEATH:
+            self.sudden = True
+            events.append({"t": "sudden"})
+        alive = [p for p in self.active() if not p.falling]
+        for i, a in enumerate(alive):
+            for b in alive[i + 1:]:
+                if abs(a.x - b.x) >= SHOVE_RADIUS or abs(a.y - b.y) >= PH * 0.6:
+                    continue
+                pair = (min(a.id, b.id), max(a.id, b.id))
+                if now - self.last_shove.get(pair, -100.0) < SHOVE_COOLDOWN:
+                    continue
+                self.last_shove[pair] = now
+                d = (1 if b.x > a.x else -1) if abs(b.x - a.x) > 1 else self.rng.choice((-1, 1))
+                a.hit_by, a.hit_at, b.hit_by, b.hit_at = b.id, now, a.id, now
+                for q, qd in ((a, -d), (b, d)):
+                    body = self.bots.get(q.id)
+                    if body is not None:
+                        body.knock(qd * SHOVE_SPEED, -260)
+                events.append({"t": "shove", "a": a.id, "b": b.id, "dir": d,
+                               "x": round((a.x + b.x) / 2), "y": round((a.y + b.y) / 2)})
+        self._check_falls(now, events)
+
+    # Crumble --------------------------------------------------------------------
+    def platform_under(self, p: Player) -> int | None:
+        """The platform the player is standing on right now (not mid-air)."""
+        feet = p.y + PH / 2
+        for i, (px, py, pw, _) in enumerate(PLATFORMS):
+            if i not in self.gone and px - 6 <= p.x <= px + pw + 6 and abs(feet - py) <= 6:
+                return i
+        return None
+
+    def _update_crumble(self, now: float, dt: float, events: list) -> None:
+        busy = set()
+        if now - self.round_started >= CRUMBLE_START:
+            busy = {i for p in self.active() if (i := self.platform_under(p)) is not None}
+        for i in busy | set(self.cracks):
+            full = FLOOR_CRACK_SECONDS if PLATFORMS[i][3] > 30 else CRACK_SECONDS
+            left = self.cracks.get(i, full) + (-dt if i in busy else CRACK_HEAL * full * dt)
+            if left >= full:  # healed up completely
+                self.cracks.pop(i, None)
+                self.crack_level.pop(i, None)
+                events.append({"t": "crack", "index": i, "level": 0})
+                continue
+            if left <= 0:
+                self.cracks.pop(i, None)
+                self.crack_level.pop(i, None)
+                self.gone[i] = now + GONE_SECONDS
+                events.append({"t": "crumble", "index": i})
+                continue
+            self.cracks[i] = left
+            level = min(4, 1 + int((1 - left / full) * 4))
+            if level != self.crack_level.get(i):
+                self.crack_level[i] = level
+                events.append({"t": "crack", "index": i, "level": level})
+                for q in self.players.values():   # bots standing there start moving now
+                    if q.id in self.bots and self.bots[q.id].stand == i:
+                        self.bots[q.id].next_think = 0.0
+        for i, t in list(self.gone.items()):
+            if now >= t:
+                del self.gone[i]
+                events.append({"t": "restore", "index": i})
+        self._check_falls(now, events)
+        if self.state == "playing":
+            self._survive_points(dt, events)
+            self._last_standing(now, events)
+
     # -- bots -----------------------------------------------------------------
     def _bot_goal(self, p: Player, bot: Bot, now: float) -> None:
         if self.state == "playing" and self.mode == "rain" and not p.out:
@@ -834,6 +1085,29 @@ class Room:
                 bot.goal = self.star
             else:
                 wander()
+        elif self.mode == "crumble":
+            def risky(i):
+                return i in self.gone or self.crack_level.get(i, 0) >= 2
+            if bot.target is None or risky(int(bot.target)):
+                ok = [i for i in range(len(PLATFORMS)) if not risky(i) and i != bot.stand] or \
+                     [i for i in range(len(PLATFORMS)) if i not in self.gone and i != bot.stand]
+                taken = {b.target for b in self.bots.values() if b is not bot}
+                if ok:  # nearest healthy platform, preferably one no other bot is heading for
+                    bot.target = str(min(ok, key=lambda i: abs(PLATFORMS[i][0] + PLATFORMS[i][2] / 2 - p.x)
+                                         + abs(PLATFORMS[i][1] - p.y) + 60 * self.crack_level.get(i, 0)
+                                         + (250 if str(i) in taken else 0) + self.rng.uniform(0, 150)))
+            if bot.target is not None:
+                px, py, pw, _ = PLATFORMS[int(bot.target)]
+                bot.goal = (px + pw / 2 + bot.offset * (pw / 2 - 25), py - PH / 2)
+        elif self.mode == "bumper":
+            # go after whoever is nearest the pit, and bump them in
+            target = min(others, key=lambda q: abs(q.x - WIDTH / 2) + abs(q.x - p.x) * 0.5
+                         + self.rng.uniform(0, 80), default=None)
+            if target and self.rng.random() < 0.5 + 0.4 * bot.skill:
+                side = 1 if target.x > WIDTH / 2 else -1
+                bot.goal = (target.x + side * 30, target.y)
+            else:
+                wander()
         elif self.mode == "potato" and self.bomb:
             holder = self.players.get(self.bomb)
             if holder is p:
@@ -854,9 +1128,24 @@ class Room:
             p = self.players[pid]
             stunned = now - p.last_bonked < STUN_SECONDS
             self._bot_goal(p, bot, now)
+            bot.blocked = set(self.gone)
             bot.navigate(now)
+            if playing and self.mode == "rope" and self.rope and not p.out and bot.ground:
+                r = self.rope
+                if self.rope_hits(p, r["x"], r["x"]):
+                    pass  # already on top of us
+                elif (p.x - r["x"]) * r["dir"] > 0:
+                    top, bottom = ROPE_BANDS[r["band"]]
+                    level = p.y + PH / 2 > top + 4 and p.y - PH / 2 < bottom
+                    eta = (p.x - r["x"]) * r["dir"] / r["speed"]
+                    if level and eta < 0.22 + (1 - bot.skill) * bot.offset * 0.35:
+                        bot.want_jump = True
             run = RUN * (1.15 if self.bomb == pid else STAR_SLOW if self.star_holder == pid else 1.0)
-            if bot.physics(dt, run, stunned):
+            if bot.physics(dt, run, stunned, self.gone):
+                if (self.state == "playing" and self.mode in ("bumper", "crumble")
+                        and not p.out and not p.falling):
+                    self._fell(p, now, events)
+                p.falling = False
                 bot.place(*self.rng.choice(SPAWNS))
             p.x, p.y = bot.x, bot.y
             if playing and self.mode == "buttons":
@@ -924,6 +1213,12 @@ class Room:
                 self._update_blocks(now, events)
             elif self.mode == "star":
                 self._update_star(now, dt, events)
+            elif self.mode == "rope":
+                self._update_rope(now, dt, events)
+            elif self.mode == "bumper":
+                self._update_bumper(now, events)
+            elif self.mode == "crumble":
+                self._update_crumble(now, dt, events)
         self._update_bots(now, dt, events)
         if self.tick(now):
             events.append({"t": "state", "room": self.snapshot(now)})
@@ -955,4 +1250,10 @@ class Room:
             "star": list(self.star) if self.star else None,
             "starHolder": self.star_holder,
             "starRush": self.star_rush,
+            "rope": ({"band": self.rope["band"], "top": ROPE_BANDS[self.rope["band"]][0],
+                      "bottom": ROPE_BANDS[self.rope["band"]][1], "x": round(self.rope["x"], 1),
+                      "dir": self.rope["dir"], "speed": self.rope["speed"]} if self.rope else None),
+            "sudden": self.sudden,
+            "cracks": {str(i): level for i, level in self.crack_level.items()},
+            "gone": sorted(self.gone),
         }

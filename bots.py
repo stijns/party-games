@@ -48,7 +48,7 @@ def build_graph(platforms) -> dict[int, list[tuple[int, float]]]:
     return graph
 
 
-def shortest_path(graph, start: int, goal: int) -> list[int]:
+def shortest_path(graph, start: int, goal: int, blocked=()) -> list[int]:
     dist = {start: 0.0}
     prev: dict[int, int] = {}
     todo = [(0.0, start)]
@@ -63,6 +63,8 @@ def shortest_path(graph, start: int, goal: int) -> list[int]:
         if d > dist.get(node, math.inf):
             continue
         for nxt, cost in graph[node]:
+            if nxt in blocked:
+                continue
             nd = d + cost
             if nd < dist.get(nxt, math.inf):
                 dist[nxt], prev[nxt] = nd, node
@@ -107,6 +109,7 @@ class Bot:
         self.stuck_since = 0.0
         self.stuck_on: tuple | None = None
         self.panic_until = 0.0
+        self.blocked: set[int] = set()  # platforms that are gone right now (Crumble)
 
     def place(self, x: float, y: float) -> None:
         self.x, self.y, self.vx, self.vy = float(x), float(y), 0.0, 0.0
@@ -148,7 +151,7 @@ class Bot:
         if cur is None or cur == tgt:
             self._on_goal_platform(gx, gy, cur)
             return
-        path = shortest_path(self.graph, cur, tgt)
+        path = shortest_path(self.graph, cur, tgt, self.blocked)
         if len(path) < 2:
             self._on_goal_platform(gx, gy, cur)
             return
@@ -236,7 +239,7 @@ class Bot:
         return best
 
     # -- physics (mirrors step() in main.js) ---------------------------------
-    def physics(self, dt: float, run: float = RUN, stunned: bool = False) -> bool:
+    def physics(self, dt: float, run: float = RUN, stunned: bool = False, gone=()) -> bool:
         """Advance the body. Returns True if it fell out of the level."""
         if self.want_jump and self.ground:
             self.jump_buf = 0.12
@@ -264,6 +267,8 @@ class Bot:
             self.ground, self.stand = False, None
             if self.vy >= 0:
                 for i, (px, py, pw, _) in enumerate(self.platforms):
+                    if i in gone:
+                        continue
                     bottom = self.y + PH / 2
                     if (self.x + PW / 2 > px and self.x - PW / 2 < px + pw
                             and prev_bottom <= py + 1 and bottom >= py):

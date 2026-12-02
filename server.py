@@ -6,12 +6,14 @@ import argparse
 import asyncio
 import json
 import logging
+import os
 import time
 from pathlib import Path
 
 from aiohttp import WSMsgType, web
 
-from game import LEVEL, MODES, THEMES, Room, new_room_code
+from game import LEVEL, MODES, THEMES, Room, clean_name, new_room_code
+from scoreboard import Scoreboard, account_from_headers, clean_uid, player_key
 
 PUBLIC = Path(__file__).parent / "public"
 log = logging.getLogger("papercut")
@@ -20,6 +22,7 @@ TICK = 0.05  # seconds between server ticks (bots, game-mode rules, clock)
 
 ROOMS = web.AppKey("rooms", dict)
 SOCKETS = web.AppKey("sockets", dict)  # room code -> {player id: ws}
+SCOREBOARD = web.AppKey("scoreboard", Scoreboard)
 
 
 async def send(ws: web.WebSocketResponse, msg: dict) -> None:
@@ -61,21 +64,25 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
                 rooms = app[ROOMS]
                 if kind == "create":
                     code = new_room_code(set(rooms))
-                    rooms[code] = Room(code)
+                    rooms[code] = Room(code, on_round_end=app[SCOREBOARD].record)
                     rooms[code].set_theme(str(msg.get("theme")))
                 else:
                     code = str(msg.get("room", "")).strip().upper()
                     if code not in rooms:
                         await send(ws, {"t": "error", "msg": "No room with that code"})
                         continue
+                # All-time identity: the signed-in account if the proxy passes it on,
+                # else the random id this browser keeps; combined with the name.
+                account = account_from_headers(request.headers) or clean_uid(msg.get("uid"))
+                key = player_key(account, clean_name(msg.get("name"))) if account else None
                 try:
-                    player = rooms[code].add_player(msg.get("name"))
+                    player = rooms[code].add_player(msg.get("name"), key=key)
                 except ValueError as exc:
                     await send(ws, {"t": "error", "msg": str(exc)})
                     continue
                 room, pid = rooms[code], player.id
                 app[SOCKETS].setdefault(code, {})[pid] = ws
-                await send(ws, {"t": "welcome", "you": pid, "level": LEVEL,
+                await send(ws, {"t": "welcome", "you": pid, "key": key, "level": LEVEL,
                                 "modes": MODES, "themes": THEMES, "room": room.snapshot()})
                 await broadcast(app, code, {"t": "joined", "player": player.public(),
                                             "host": room.host}, exclude=pid)
@@ -174,16 +181,24 @@ async def index(_request: web.Request) -> web.FileResponse:
     return web.FileResponse(PUBLIC / "index.html")
 
 
+async def scoreboard(request: web.Request) -> web.Response:
+    return web.json_response(request.app[SCOREBOARD].top(50),
+                             headers={"Cache-Control": "no-store"})
+
+
 async def health(_request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 
-def make_app() -> web.Application:
+def make_app(data_dir: str | Path | None = None) -> web.Application:
     app = web.Application()
+    data = Path(data_dir or os.environ.get("DATA_DIR") or Path(__file__).parent / "data")
+    app[SCOREBOARD] = Scoreboard(data / "scoreboard.json")
     app[ROOMS] = {}
     app[SOCKETS] = {}
     app.router.add_get("/", index)
     app.router.add_get("/healthz", health)
+    app.router.add_get("/scoreboard", scoreboard)
     app.router.add_get("/ws", websocket)
     app.router.add_static("/", PUBLIC)
     app.cleanup_ctx.append(start_clock)
