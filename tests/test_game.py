@@ -64,6 +64,7 @@ def test_round_fills_coins_and_ends():
 def test_grab_requires_proximity_and_scores_once():
     room, (a, b) = make_room()
     room.start_round(now=0)
+    room.golden.clear()  # golden buttons are worth more; tested in test_modes
     cid, (cx, cy) = next(iter(room.coins.items()))
     room.move(a.id, cx + 500, cy)
     assert not room.grab(a.id, cid)

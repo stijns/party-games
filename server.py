@@ -97,9 +97,7 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
             elif kind == "stomp":
                 target = str(msg.get("target"))
                 if room.stomp(pid, target):
-                    await broadcast(app, room.code, {
-                        "t": "bonk", "by": pid, "target": target,
-                        "scores": {p.id: p.score for p in room.players.values()}})
+                    await broadcast(app, room.code, room.bonk_event(pid, target))
             elif kind == "start":
                 if pid == room.host and room.state != "playing":
                     room.start_round()

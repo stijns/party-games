@@ -9,17 +9,28 @@ feels like you're playing in the same room.
 - Make a room, share the 4-letter code (or the `?room=CODE` link), and up to 8 people join.
 - The host picks one of four party games before each round:
   - 🔘 **Button Snatch**: grab as many sewing buttons as you can in 90 seconds.
-    Land on someone's head to steal one.
+    Land on someone's head to steal one. Now and then a sparkly **golden button**
+    (worth 3) appears, and the last 15 seconds are a **button frenzy** with a fuller board.
   - 💣 **Hot Potato**: one player holds a paper bomb; touch someone to pass it
-    (the holder runs a bit faster). When the hidden fuse runs out the holder is out
-    and everyone else scores. Last one standing wins.
-  - 👑 **Crown Hill**: stand on the crowned platform to score a point per second.
-    The crown moves every 12 seconds. Stomps steal points.
+    (the holder runs a bit faster). The fuse is hidden, but the bomb ticks, and in its
+    last 3 seconds it **sizzles**: it swells, flashes red and ticks faster. When it pops,
+    the holder is out and everyone else scores. Last one standing wins.
+  - 👑 **Crown Hill**: stand on the crowned platform to score. Alone up there you're
+    **King** (you wear the crown) and score double; share it and everyone scores
+    single. The next platform blinks 3 seconds before the crown moves there (every 12 s).
+    Stomps steal points and shove people off.
   - ✏️ **Pencil Rain**: dodge pencils falling from the sky. Three hits and you're out.
-    You score a point for every second you survive, plus a bonus if you're the last one left.
-- Land on heads to stun people in every game. Knocked-out players watch as ghosts.
+    Every 15 seconds a **pencil wave** (a wall of pencils with one gap) comes down;
+    the gap is marked in green. You score a point for every second you survive, plus a
+    bonus if you're the last one left.
+- Land on heads to stun people and **knock them back** in every game. Knocked-out players watch as ghosts.
+- **Party standings**: 1st/2nd/3rd place in a round earn 3/2/1 ⭐, and the stars add up
+  over the session. The results card shows the round and the overall standings.
+- Juice: synthesized sound effects (WebAudio, no files; there's a Sound on/off button),
+  screen shake, floating "+1 / BONK! / STOLEN!" text and big cut-paper announcements.
 - **Bots**: the host can add or remove bots (🤖) between rounds to fill the room up to 8.
-  Bots play every game, and their face is a little robot visor.
+  Bots play every game (they go for golden buttons and run for the gap in a pencil wave),
+  and their face is a little robot visor.
 - Press 1–4 to emote. Mic audio is shared too (there's a mute button).
 
 ### Art style
@@ -43,7 +54,8 @@ Without a camera you get a doodled face, and you still see everyone else's camer
 - `server.py` (aiohttp) serves `public/` and runs a WebSocket at `/ws` for rooms,
   position relay and WebRTC signaling.
 - `game.py` holds the server-side rules: rooms, host, game modes, round timer,
-  button spawns, pickups, stomps, the bomb, the crown and the pencils. Human movement
+  button spawns, pickups, stomps and knockback, the bomb, the crown, the pencils
+  and party points. Human movement
   is simulated on each client. `Room.update()` runs 20 times a second from the
   server's game loop.
 - `bots.py` simulates bots on the server, using the same physics as the browser

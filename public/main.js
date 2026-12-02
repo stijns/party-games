@@ -20,8 +20,87 @@ const state = {
   stream: null, micOn: true,
   peers: new Map(),     // id -> RTCPeerConnection
   confetti: [],
+  pops: [],             // floating "+1" / "BONK!" text: {x,y,text,color,born}
+  banner: null,         // big centre-screen announcement: {text,sub,color,born,dur}
+  shake: 0,             // screen shake in pixels, decays every frame
+  wave: null,           // pencil rain wave: {gap,width,until}
+  nextTick: 0, lastBeep: 0,
   lastSend: 0,
 };
+
+// ---------------------------------------------------------------- sound
+// Every sound is synthesized with WebAudio, so there are no audio files.
+const audio = { ctx: null, on: localStorage.getItem("pp-sound") !== "off" };
+function audioCtx() {
+  if (!audio.ctx) {
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return null;
+    audio.ctx = new C();
+  }
+  if (audio.ctx.state === "suspended") audio.ctx.resume();
+  return audio.ctx;
+}
+// Browsers only start audio after a user gesture.
+for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, audioCtx, { once: true });
+
+function tone(freq, dur, { type = "square", vol = 0.1, slide = 0, delay = 0 } = {}) {
+  const a = audio.ctx;
+  if (!audio.on || !a || a.state !== "running") return;
+  const t0 = a.currentTime + delay;
+  const o = a.createOscillator(), g = a.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, t0);
+  if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), t0 + dur);
+  g.gain.setValueAtTime(vol, t0);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(g).connect(a.destination);
+  o.start(t0); o.stop(t0 + dur + 0.02);
+}
+
+function noise(dur, vol, cutoff) {
+  const a = audio.ctx;
+  if (!audio.on || !a || a.state !== "running") return;
+  const buf = a.createBuffer(1, Math.ceil(a.sampleRate * dur), a.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+  const src = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
+  src.buffer = buf; f.type = "lowpass"; f.frequency.value = cutoff; g.gain.value = vol;
+  src.connect(f).connect(g).connect(a.destination);
+  src.start();
+}
+
+const notes = (list, step, opts) => list.forEach((f, i) => tone(f, step * 1.6, { ...opts, delay: i * step }));
+const SFX = {
+  jump: () => tone(300, 0.12, { vol: 0.035, slide: 300 }),
+  boing: () => tone(240, 0.2, { type: "sine", vol: 0.2, slide: 420 }),
+  coin: (mine) => notes([988, 1319], 0.06, { vol: mine ? 0.07 : 0.025 }),
+  gold: () => notes([784, 988, 1319, 1568, 2093], 0.05, { vol: 0.06 }),
+  bonk: () => tone(200, 0.16, { type: "triangle", vol: 0.3, slide: -140 }),
+  steal: () => notes([880, 660, 440], 0.05, { type: "sawtooth", vol: 0.05 }),
+  pass: () => tone(420, 0.12, { type: "sawtooth", vol: 0.06, slide: 500 }),
+  tick: (hot, loud) => tone(hot ? 1500 : 950, 0.03, { vol: (loud ? 0.08 : 0.03) * (hot ? 1.5 : 1) }),
+  boom: () => { noise(0.8, 0.6, 700); tone(120, 0.6, { type: "sine", vol: 0.45, slide: -90 }); },
+  hit: () => { noise(0.15, 0.3, 2500); tone(320, 0.2, { type: "sawtooth", vol: 0.08, slide: -220 }); },
+  king: () => notes([523, 659, 784, 1046], 0.07, { type: "triangle", vol: 0.12 }),
+  warn: () => notes([880, 0.0001, 880], 0.09, { type: "triangle", vol: 0.1 }),
+  wave: () => tone(160, 0.7, { type: "sawtooth", vol: 0.07, slide: 500 }),
+  frenzy: () => notes([523, 659, 784, 1046, 784, 1046, 1319], 0.05, { vol: 0.06 }),
+  beep: () => tone(660, 0.08, { vol: 0.06 }),
+  go: () => { notes([523, 784], 0.09, { vol: 0.08 }); tone(1046, 0.35, { vol: 0.08, delay: 0.18 }); },
+  win: () => { notes([523, 659, 784, 1046, 784, 1046], 0.11, { type: "triangle", vol: 0.12 });
+               tone(1319, 0.6, { type: "triangle", vol: 0.1, delay: 0.66 }); },
+};
+function sfx(name, ...args) { try { SFX[name]?.(...args); } catch { /* audio is best-effort */ } }
+
+// Juice: floating text, big banners, screen shake.
+function popText(x, y, text, color = "#2b2233") {
+  state.pops.push({ x, y, text, color, born: performance.now() });
+}
+function announce(text, sub = "", color = "#ffc94a", dur = 1.8) {
+  state.banner = { text, sub, color, born: performance.now(), dur };
+}
+const shake = (px) => { state.shake = Math.max(state.shake, px); };
+const nameOf = (id) => (id === state.me ? "You" : state.players.get(id)?.name || "Someone");
 
 // ---------------------------------------------------------------- lobby
 $("name").value = localStorage.getItem("pp-name") || "";
@@ -111,24 +190,68 @@ function onMessage(m) {
       break;
     case "bomb": {
       state.room.bomb = m.holder;
+      if (!m.from) state.room.sizzling = false; // a fresh bomb with a new fuse
       const p = state.players.get(m.holder);
-      if (p && m.from) burst(p.x, p.y - 40, "#2b2233");
+      if (p && m.from) {
+        burst(p.x, p.y - 40, "#2b2233");
+        popText(p.x, p.y - 80, "TAG!", "#ff6b5b");
+        sfx("pass");
+      }
+      if (m.holder === state.me) announce("💣 You've got the bomb!", "Touch someone to pass it", "#ff9f40", 1.4);
+      else if (m.from === state.me) popText(state.local.x, state.local.y - 80, "Phew!", "#3fb8af");
+      break;
+    }
+    case "sizzle": {
+      state.room.sizzling = true;
+      const p = state.players.get(m.holder);
+      if (p) popText(p.x, p.y - 90, "SSSSS…", "#ff6b5b");
+      if (m.holder === state.me) announce("🔥 It's gonna blow!", "PASS IT NOW", "#ff6b5b", 1.5);
+      sfx("warn");
       break;
     }
     case "boom": {
       const p = state.players.get(m.id);
       if (p) p.out = true;
       state.room.bomb = null;
+      state.room.sizzling = false;
       state.booms.push({ x: m.x, y: m.y, born: performance.now() });
       for (let i = 0; i < 3; i++) burst(m.x, m.y - 30, "#ff9f40");
       setScores(m.scores);
+      shake(m.id === state.me ? 22 : 12);
+      sfx("boom");
+      const left = [...state.players.values()].filter((q) => !q.out).length;
+      announce(m.id === state.me ? "💥 KABOOM! You're out" : `💥 ${nameOf(m.id)} went boom!`,
+               left > 1 ? `${left} left — everyone else +1` : "", "#ff9f40");
       break;
     }
+    case "hill_soon":
+      state.room.hillNext = m.index;
+      sfx("warn");
+      break;
     case "hill":
       state.room.hill = m.index;
+      state.room.hillNext = null;
+      state.room.king = null;
+      announce("👑 The crown moved!", "Get up there", "#ffc94a", 1.1);
       break;
+    case "king": {
+      const was = state.room.king;
+      state.room.king = m.id;
+      state.room.onHill = m.count;
+      const p = state.players.get(m.id);
+      if (p && m.id !== was) {
+        popText(p.x, p.y - 100, m.id === state.me ? "KING! ×2" : "KING", "#ff9f40");
+        if (m.id === state.me) sfx("king");
+      }
+      break;
+    }
     case "drop":
       state.drops.set(m.id, { x: m.x, y: m.y, speed: m.speed });
+      break;
+    case "wave":
+      state.wave = { gap: m.gap, width: m.width, until: performance.now() + 3200 };
+      announce("✏️ PENCIL WAVE!", "Run to the gap!", "#7d6bff", 1.6);
+      sfx("wave");
       break;
     case "hit": {
       const d = state.drops.get(m.drop);
@@ -138,11 +261,24 @@ function onMessage(m) {
         Object.assign(p, { lives: m.lives, out: m.out, hitAt: performance.now() });
         p.squash = 1;
         burst(d ? d.x : p.x, p.y - 40, "#ffc94a");
+        popText(p.x, p.y - 90, m.out ? "OUT!" : "−1 ❤️", "#ff6b5b");
+        if (m.out && m.id !== state.me) announce(`✏️ ${p.name} is out!`, "", "#ffc94a", 1.2);
       }
-      if (m.id === state.me) state.flash = 1;
+      if (m.id === state.me) {
+        state.flash = 1;
+        shake(14);
+        if (m.out) announce("✏️ Pencilled out!", "Watch the others as a ghost", "#ff6b5b");
+      }
+      sfx("hit");
       renderStrip();
       break;
     }
+    case "frenzy":
+      state.room.frenzy = true;
+      for (const n of m.added) state.coins.set(n.id, { x: n.x, y: n.y, gold: n.gold, born: performance.now() });
+      announce("🔘 BUTTON FRENZY!", "Last 15 seconds — grab everything!", "#ff8fc7");
+      sfx("frenzy");
+      break;
     case "pos": {
       const p = state.players.get(m.id);
       if (p) Object.assign(p, { tx: m.x, ty: m.y, vx: m.vx, vy: m.vy, f: m.f, s: m.s });
@@ -150,11 +286,20 @@ function onMessage(m) {
     }
     case "coin": {
       const c = state.coins.get(m.taken);
-      if (c) burst(c.x, c.y, state.players.get(m.by)?.color);
-      state.coins.delete(m.taken);
-      for (const n of m.added) state.coins.set(n.id, { x: n.x, y: n.y, born: performance.now() });
       const p = state.players.get(m.by);
-      if (p) p.score = m.score;
+      if (c) {
+        burst(c.x, c.y, c.gold ? "#ffc94a" : p?.color);
+        if (c.gold) for (let i = 0; i < 2; i++) burst(c.x, c.y, "#ffc94a");
+        popText(c.x, c.y - 20, c.gold ? "+3 ✨" : "+1", c.gold ? "#ff9f40" : p?.color);
+        if (c.gold) {
+          sfx("gold");
+          if (m.by !== state.me) popText(c.x, c.y - 44, `${p?.name || "?"} got the gold!`, "#2b2233");
+        } else sfx("coin", m.by === state.me);
+      }
+      state.coins.delete(m.taken);
+      for (const n of m.added) state.coins.set(n.id, { x: n.x, y: n.y, gold: n.gold, born: performance.now() });
+      if (m.added.some((n) => n.gold)) popText(W / 2, 40, "✨ A golden button appeared! ✨", "#ff9f40");
+      if (p && m.score != null) p.score = m.score;
       renderStrip();
       break;
     }
@@ -164,8 +309,17 @@ function onMessage(m) {
         if (p) p.score = s;
       }
       const t = state.players.get(m.target);
-      if (t) { t.squash = 1; burst(t.x, t.y - 20, "#ffffff"); }
-      if (m.target === state.me) state.local.stun = 0.9;
+      if (t) {
+        t.squash = 1;
+        burst(t.x, t.y - 20, "#ffffff");
+        popText(t.x, t.y - 70, m.stole ? "STOLEN!" : "BONK!", m.stole ? "#ff6b5b" : "#7d6bff");
+      }
+      sfx(m.stole ? "steal" : "bonk");
+      if (m.target === state.me) {
+        // stunned and shoved away from whoever landed on you
+        Object.assign(state.local, { stun: 0.9, vx: (m.dir || 1) * 520, vy: -420, ground: false });
+        shake(9);
+      } else if (m.by === state.me) shake(4);
       renderStrip();
       break;
     }
@@ -199,23 +353,42 @@ function enterRoom(room) {
 function applyRoom(room) {
   const prev = state.room?.state;
   state.room = { code: room.code, state: room.state, host: room.host, mode: room.mode,
-                 bomb: room.bomb, hill: room.hill,
+                 bomb: room.bomb, hill: room.hill, hillNext: room.hillNext, king: room.king,
+                 sizzling: !!room.sizzling, frenzy: !!room.frenzy,
                  endsAt: performance.now() + room.timeLeft * 1000 };
   state.coins.clear();
-  for (const c of room.coins) state.coins.set(c.id, { x: c.x, y: c.y, born: performance.now() });
+  for (const c of room.coins) state.coins.set(c.id, { x: c.x, y: c.y, gold: c.gold, born: performance.now() });
   state.drops.clear();
   for (const d of room.drops || []) state.drops.set(d.id, { x: d.x, y: d.y, speed: d.speed });
+  const ended = room.state === "results" && prev === "playing";
   for (const p of room.players) {
     const known = state.players.get(p.id);
-    if (known) Object.assign(known, { score: p.score, out: p.out, lives: p.lives });
-    else addPlayer(p);
+    if (known) {
+      if (ended) known.partyGain = (p.party || 0) - (known.party || 0);
+      Object.assign(known, { score: p.score, out: p.out, lives: p.lives, party: p.party });
+    } else addPlayer(p);
   }
-  if (room.state === "playing" && prev !== "playing") respawn();
+  if (room.state === "playing" && prev !== "playing") {
+    respawn();
+    state.wave = null;
+    for (const p of state.players.values()) p.partyGain = 0;
+    announce(`${modeInfo().icon} ${modeInfo().name}`, "GO!", "#ffc94a", 1.6);
+    sfx("go");
+  }
   renderStrip();
   renderOverlay();
-  if (room.state === "results" && prev === "playing") {
+  if (ended) {
     for (let i = 0; i < 80; i++) burst(W / 2, H / 3, null, 1);
+    state.banner = null; // the results card says who won
+    sfx("win");
   }
+}
+
+// Everyone tied on the best score (nobody, if nobody scored).
+function roundWinners() {
+  const all = [...state.players.values()];
+  const best = Math.max(0, ...all.map((p) => p.score));
+  return best > 0 ? all.filter((p) => p.score === best) : [];
 }
 
 function setScores(scores) {
@@ -307,6 +480,15 @@ $("mic-btn").onclick = () => {
   $("mic-btn").textContent = state.micOn ? "Mic on" : "Mic off";
 };
 $("start-btn").onclick = () => send({ t: "start" });
+const soundLabel = () => ($("sound-btn").textContent = audio.on ? "Sound on" : "Sound off");
+soundLabel();
+$("sound-btn").onclick = () => {
+  audio.on = !audio.on;
+  localStorage.setItem("pp-sound", audio.on ? "on" : "off");
+  soundLabel();
+  audioCtx();
+  sfx("coin", true);
+};
 
 // ---------------------------------------------------------------- DOM bits
 function setStatus(text) { $("status").textContent = text; }
@@ -344,11 +526,12 @@ function renderStrip() {
 
 function scoreLabel(p) {
   const mode = state.room.mode;
+  const party = p.party ? ` · ⭐${p.party}` : "";
   if (mode === "rain" && state.room.state === "playing") {
     return p.out ? `out · ${p.score}` : `${"❤️".repeat(Math.max(0, p.lives ?? 3))} · ${p.score}`;
   }
   if (mode === "potato" && state.room.state === "playing" && p.out) return `💥 ${p.score}`;
-  return `${modeInfo().icon} ${p.score}`;
+  return `${modeInfo().icon} ${p.score}${party}`;
 }
 
 const UNITS = { buttons: ["button", "buttons"], potato: ["blast survived", "blasts survived"],
@@ -405,14 +588,36 @@ function renderOverlay() {
     ov.querySelector(".link").textContent = link;
   } else {
     const ranked = [...state.players.values()].sort((a, b) => b.score - a.score);
-    ov.innerHTML = `<div class="card"><h2>🏆 ${escapeHtml(ranked[0]?.name || "")} wins!</h2><ol></ol>
+    const winners = roundWinners();
+    const iWon = winners.some((p) => p.id === state.me);
+    const title = !winners.length ? "Nobody scored!"
+      : iWon && winners.length === 1 ? "🏆 You win!"
+      : `🏆 ${winners.map((p) => (p.id === state.me ? "You" : p.name)).join(" & ")} ${winners.length > 1 ? "tie" : "wins"}!`;
+    ov.innerHTML = `<div class="card"><h2 class="win-title"></h2>
+      <div class="tables">
+        <div><h3>This round</h3><ol class="round"></ol></div>
+        <div><h3>⭐ Party standings</h3><ol class="party"></ol></div>
+      </div>
       <p>${isHost ? "Pick the next game and press <b>Play again</b>." : "Waiting for the host…"}</p></div>`;
-    const ol = ov.querySelector("ol");
+    ov.querySelector(".win-title").textContent = title;
     const [one, many] = UNITS[state.room.mode] || ["point", "points"];
-    for (const p of ranked) {
+    const medals = ["🥇", "🥈", "🥉"];
+    let place = 0;
+    ranked.forEach((p, i) => {
+      if (i && p.score < ranked[i - 1].score) place = i;
       const li = document.createElement("li");
-      li.textContent = `${p.name}${p.bot ? " 🤖" : ""} — ${p.score} ${p.score === 1 ? one : many}`;
-      ol.append(li);
+      li.classList.toggle("me", p.id === state.me);
+      const medal = p.score > 0 && medals[place] ? medals[place] + " " : "";
+      const gain = p.partyGain ? `  +${p.partyGain}⭐` : "";
+      li.textContent = `${medal}${p.name}${p.bot ? " 🤖" : ""} — ${p.score} ${p.score === 1 ? one : many}${gain}`;
+      ov.querySelector(".round").append(li);
+    });
+    const byParty = [...state.players.values()].sort((a, b) => (b.party || 0) - (a.party || 0));
+    for (const p of byParty) {
+      const li = document.createElement("li");
+      li.classList.toggle("me", p.id === state.me);
+      li.textContent = `${p.name}${p.bot ? " 🤖" : ""} — ${p.party || 0} ⭐`;
+      ov.querySelector(".party").append(li);
     }
   }
   ov.querySelector(".card").append(hostControls(isHost));
@@ -464,14 +669,16 @@ function step(dt) {
   if (dir) { b.vx += dir * ACCEL * dt; b.f = dir; }
   else { const d = Math.min(Math.abs(b.vx), FRICTION * dt); b.vx -= Math.sign(b.vx) * d; }
   const run = RUN * (state.room.bomb === state.me ? 1.15 : 1); // the bomb holder gets a boost
-  b.vx = Math.max(-run, Math.min(run, b.vx));
+  // a stunned body keeps its knockback until friction eats it (mirrors bots.py)
+  if (b.stun <= 0) b.vx = Math.max(-run, Math.min(run, b.vx));
 
   b.jumpBuf = Math.max(0, b.jumpBuf - dt);
   b.coyote = b.ground ? 0.1 : Math.max(0, b.coyote - dt);
   if (b.jumpBuf > 0 && b.coyote > 0 && b.stun <= 0) {
     b.vy = -JUMP_V; b.jumpBuf = 0; b.coyote = 0; b.ground = false;
+    sfx("jump");
   }
-  if (!k.jump && b.vy < -300) b.vy = -300; // short hop when released early
+  if (!k.jump && b.vy < -300 && b.stun <= 0) b.vy = -300; // short hop when released early
   b.vy = Math.min(b.vy + GRAVITY * dt, 1400);
 
   // horizontal
@@ -512,6 +719,7 @@ function step(dt) {
         b.vy = -JUMP_V * 0.7;
         if (playing) send({ t: "stomp", target: id });
         p.squash = 1;
+        sfx("boing");
       }
     }
   }
@@ -650,9 +858,22 @@ function drawCoins(t) {
     const spin = Math.cos(t / 400 + c.y);
     ctx.save();
     ctx.translate(c.x, c.y + bob);
+    if (c.gold) { // golden button: bigger, with a glow and twinkles
+      ctx.save();
+      ctx.globalAlpha = 0.35 + 0.2 * Math.sin(t / 150);
+      ctx.fillStyle = "#fff3b0";
+      ctx.beginPath(); ctx.arc(0, 0, 28, 0, 7); ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = "#ff9f40"; ctx.font = "14px sans-serif"; ctx.textAlign = "center";
+      for (let i = 0; i < 3; i++) {
+        const a = t / 500 + i * 2.1;
+        ctx.fillText("✦", Math.cos(a) * 26, Math.sin(a) * 26 + 5);
+      }
+      ctx.scale(1.35, 1.35);
+    }
     ctx.scale(Math.max(0.25, Math.abs(spin)) * pop, pop);
-    paperBlob(() => { ctx.beginPath(); ctx.arc(0, 0, 14, 0, 7); }, "#ffc94a", 2.5);
-    ctx.strokeStyle = "#c98a1a"; ctx.lineWidth = 2;
+    paperBlob(() => { ctx.beginPath(); ctx.arc(0, 0, 14, 0, 7); }, c.gold ? "#ffdf3a" : "#ffc94a", 2.5);
+    ctx.strokeStyle = c.gold ? "#e07a00" : "#c98a1a"; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(0, 0, 9, 0, 7); ctx.stroke();
     ctx.fillStyle = "#2b2233";
     for (const [dx, dy] of [[-3, -3], [3, -3], [-3, 3], [3, 3]]) { ctx.beginPath(); ctx.arc(dx, dy, 1.8, 0, 7); ctx.fill(); }
@@ -747,6 +968,12 @@ function drawPlayer(p, t, isMe) {
     ctx.fillStyle = Math.sin(t / 200 + p.x) > 0 ? "#ff6b5b" : "#ffc94a";
     ctx.beginPath(); ctx.arc(4, hy - hr - 31, 2.5, 0, 7); ctx.fill();
   }
+  if (playing && state.room.mode === "crown" && state.room.king === p.id) {
+    ctx.save();
+    ctx.translate(-2, hy - hr - 8 + Math.sin(t / 120) * 2); ctx.rotate(-0.15); ctx.scale(0.8, 0.8);
+    drawCrownShape();
+    ctx.restore();
+  }
   ctx.restore();
 
   // stun stars
@@ -773,22 +1000,32 @@ function drawPlayer(p, t, isMe) {
     ctx.fillText(p.emote.e, p.x + 30, p.y - 90 - k * 20);
   }
   ctx.restore();
-  if (playing && state.room.bomb === p.id) drawBomb(p.x + p.f * 24, p.y - 6, t);
+  if (playing && state.room.bomb === p.id) drawBomb(p.x + p.f * 24, p.y - 6, t, state.room.sizzling);
 }
 
 // Hot Potato: a cut-paper bomb with a sputtering fuse.
-function drawBomb(x, y, t) {
-  const wob = Math.sin(t / 70) * 0.12;
+function drawBomb(x, y, t, hot) {
+  const wob = Math.sin(t / (hot ? 25 : 70)) * (hot ? 0.3 : 0.12);
   ctx.save();
   ctx.translate(x, y); ctx.rotate(wob);
-  paperBlob(() => { ctx.beginPath(); ctx.arc(0, 0, 13, 0, 7); }, "#2b2233", 2.5);
+  if (hot) { // about to pop: swells, glows and flashes red
+    const k = 1 + 0.18 * Math.abs(Math.sin(t / 60));
+    ctx.scale(k, k);
+    ctx.save();
+    ctx.globalAlpha = 0.45;
+    ctx.fillStyle = "#ff6b5b";
+    ctx.beginPath(); ctx.arc(0, 0, 24, 0, 7); ctx.fill();
+    ctx.restore();
+  }
+  const red = hot && Math.floor(t / 90) % 2;
+  paperBlob(() => { ctx.beginPath(); ctx.arc(0, 0, 13, 0, 7); }, red ? "#c0392b" : "#2b2233", 2.5);
   ctx.fillStyle = "rgba(255,250,240,.35)";
   ctx.beginPath(); ctx.arc(-4, -4, 4, 0, 7); ctx.fill();
   ctx.fillStyle = "#7b6f86"; ctx.fillRect(-4, -17, 8, 5);
   ctx.strokeStyle = "#c7965f"; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(0, -17); ctx.quadraticCurveTo(6, -26, 2, -30); ctx.stroke();
-  for (let i = 0; i < 5; i++) {
-    const a = t / 40 + i * 1.3, r = 3 + (Math.sin(t / 30 + i) + 1) * 3;
+  for (let i = 0; i < (hot ? 10 : 5); i++) {
+    const a = t / (hot ? 20 : 40) + i * 1.3, r = (hot ? 5 : 3) + (Math.sin(t / 30 + i) + 1) * 3;
     ctx.fillStyle = i % 2 ? "#ffc94a" : "#ff6b5b";
     ctx.fillRect(2 + Math.cos(a) * r - 1.5, -30 + Math.sin(a) * r - 1.5, 3, 3);
   }
@@ -834,6 +1071,31 @@ function drawHill(t) {
   const cx = x + w / 2, cy = y - 92 + Math.sin(t / 300) * 5;
   ctx.save();
   ctx.translate(cx, cy);
+  drawCrownShape();
+  ctx.restore();
+  // contested? say so above the crown
+  const n = state.room.onHill || 0;
+  if (n > 1) {
+    ctx.save();
+    ctx.font = "bold 15px Trebuchet MS, sans-serif"; ctx.textAlign = "center";
+    ctx.fillStyle = "#2b2233";
+    ctx.fillText(`${n} sharing — stomp them off!`, cx, cy - 26);
+    ctx.restore();
+  }
+  // the next crowned platform blinks a few seconds before the crown moves
+  const j = state.room.hillNext;
+  if (j != null && Math.floor(t / 200) % 2) {
+    const [nx, ny, nw] = state.level.platforms[j];
+    ctx.save();
+    ctx.setLineDash([6, 6]); ctx.strokeStyle = "#ff6b5b"; ctx.lineWidth = 3;
+    ctx.strokeRect(nx - 4, ny - 70, nw + 8, 66);
+    ctx.font = "bold 16px Trebuchet MS, sans-serif"; ctx.textAlign = "center"; ctx.fillStyle = "#ff6b5b";
+    ctx.fillText("👑 next!", nx + nw / 2, ny - 78);
+    ctx.restore();
+  }
+}
+
+function drawCrownShape() {
   paperBlob(() => {
     ctx.beginPath();
     ctx.moveTo(-20, 10); ctx.lineTo(-22, -10); ctx.lineTo(-10, 0); ctx.lineTo(0, -16);
@@ -841,6 +1103,61 @@ function drawHill(t) {
   }, "#ffc94a");
   ctx.fillStyle = "#ff6b5b";
   for (const dx of [-10, 0, 10]) { ctx.beginPath(); ctx.arc(dx, 5, 2.5, 0, 7); ctx.fill(); }
+}
+
+// Pencil Rain wave: a soft green column marks the gap in the wall of pencils.
+function drawWave(t) {
+  const w = state.wave;
+  if (!w || state.room.state !== "playing") return;
+  if (t > w.until) { state.wave = null; return; }
+  const left = (w.until - t) / 3200;
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, left * 3) * (0.25 + 0.1 * Math.sin(t / 100));
+  ctx.fillStyle = "#5fcf6b";
+  const half = w.width / 2 - 14;
+  ctx.fillRect(w.gap - half, 0, half * 2, H);
+  ctx.globalAlpha = Math.min(1, left * 3);
+  ctx.font = "bold 18px Trebuchet MS, sans-serif"; ctx.textAlign = "center"; ctx.fillStyle = "#1d6b28";
+  ctx.fillText("⬇ SAFE ⬇", w.gap, 60);
+  ctx.restore();
+}
+
+function drawPops(t) {
+  state.pops = state.pops.filter((p) => t - p.born < 1100);
+  ctx.save();
+  ctx.textAlign = "center"; ctx.lineJoin = "round";
+  for (const p of state.pops) {
+    const k = (t - p.born) / 1100;
+    const grow = Math.min(1, k * 8);
+    ctx.globalAlpha = 1 - k * k;
+    ctx.font = `bold ${Math.round(14 + 8 * grow)}px Trebuchet MS, sans-serif`;
+    const y = p.y - k * 50;
+    ctx.lineWidth = 5; ctx.strokeStyle = "#fffaf0"; ctx.strokeText(p.text, p.x, y);
+    ctx.fillStyle = p.color || "#2b2233"; ctx.fillText(p.text, p.x, y);
+  }
+  ctx.restore();
+}
+
+// A big cut-paper card in the middle of the screen that pops in, wobbles and fades.
+function drawBanner(t) {
+  const b = state.banner;
+  if (!b) return;
+  const age = (t - b.born) / 1000;
+  if (age > b.dur) { state.banner = null; return; }
+  const pop = age < 0.25 ? 0.5 + 0.7 * Math.sin((age / 0.25) * Math.PI * 0.6) : 1;
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, (b.dur - age) / 0.3);
+  ctx.translate(W / 2, 150);
+  ctx.rotate(-0.035 + Math.sin(t / 300) * 0.01);
+  ctx.scale(pop, pop);
+  ctx.font = "bold 44px Trebuchet MS, sans-serif";
+  ctx.textAlign = "center";
+  const tw = Math.max(ctx.measureText(b.text).width, b.sub ? 260 : 0) + 50;
+  const th = b.sub ? 100 : 70;
+  paperBlob(() => { tornRect(ctx, -tw / 2, -th / 2, tw, th, 77, 5); }, b.color, 4);
+  ctx.fillStyle = "#2b2233";
+  ctx.fillText(b.text, 0, b.sub ? -2 : 15);
+  if (b.sub) { ctx.font = "bold 22px Trebuchet MS, sans-serif"; ctx.fillText(b.sub, 0, 32); }
   ctx.restore();
 }
 
@@ -900,14 +1217,16 @@ function hudText(left) {
   switch (r.mode) {
     case "potato":
       if (me?.out) return `💥 You're out — ${alive} left`;
-      return r.bomb === state.me ? "💣 You have the bomb! Pass it on!" : `💣 Avoid the bomb! — ${alive} left`;
+      if (r.bomb === state.me) return r.sizzling ? "🔥 IT'S SIZZLING — PASS IT!" : "💣 You have the bomb! Pass it on!";
+      return `💣 Avoid ${nameOf(r.bomb)}${r.sizzling ? " — it's sizzling!" : ""} — ${alive} left`;
     case "crown":
-      return `${clock} — 👑 stand on the crown platform!`;
+      if (r.king === state.me) return `${clock} — 👑 You're King! Double points`;
+      return `${clock} — 👑 ${r.king ? `${nameOf(r.king)} is King — knock them off!` : "stand on the crown platform!"}`;
     case "rain":
       if (me?.out) return `✏️ You're out — ${alive} left`;
       return `${clock} — ✏️ dodge the pencils!`;
     default:
-      return `${clock} — grab the buttons!`;
+      return `${clock} — ${r.frenzy ? "🔘 FRENZY! grab everything!" : "grab the buttons!"}`;
   }
 }
 
@@ -919,6 +1238,14 @@ function drawHud(t) {
     ctx.fillStyle = `rgba(255,107,91,${state.flash * 0.35})`;
     ctx.fillRect(0, 0, W, H);
     state.flash = Math.max(0, state.flash - 0.04);
+  }
+  // last ten seconds: one beep per second
+  const sec = Math.ceil(left);
+  if (left < 10 && left > 0 && sec !== state.lastBeep) { state.lastBeep = sec; sfx("beep"); }
+  // Hot Potato: the bomb ticks, faster once it sizzles and louder if you hold it
+  if (state.room.mode === "potato" && state.room.bomb && t > state.nextTick) {
+    state.nextTick = t + (state.room.sizzling ? 140 : 480);
+    sfx("tick", state.room.sizzling, state.room.bomb === state.me);
   }
   if (left < 10 && left > 0) {
     ctx.save();
@@ -944,7 +1271,13 @@ function loop(t) {
   if (state.room.state !== "playing" && t > noticeTimer) {
     setStatus(state.room.state === "results" ? "Round over!" : `Lobby — next up: ${modeInfo().name}`);
   }
+  ctx.save();
+  if (state.shake > 0.3) {
+    ctx.translate((Math.random() - 0.5) * state.shake, (Math.random() - 0.5) * state.shake);
+    state.shake *= Math.pow(0.002, dt);
+  } else state.shake = 0;
   drawBackground(t);
+  drawWave(t);
   drawHill(t);
   drawPlatforms();
   drawCoins(t);
@@ -953,6 +1286,9 @@ function loop(t) {
   drawDrops(dt);
   drawBooms(t);
   drawConfetti(dt);
+  drawPops(t);
+  ctx.restore();
   drawHud(t);
+  drawBanner(t);
   requestAnimationFrame(loop);
 }

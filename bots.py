@@ -112,6 +112,11 @@ class Bot:
         self.x, self.y, self.vx, self.vy = float(x), float(y), 0.0, 0.0
         self.ground, self.stand, self.air_x = False, None, None
 
+    def knock(self, vx: float, vy: float) -> None:
+        """Get shoved (someone landed on our head)."""
+        self.vx, self.vy = vx, vy
+        self.ground, self.stand, self.air_x = False, None, None
+
     # -- deciding where to steer -------------------------------------------
     def navigate(self, now: float) -> None:
         self.want_jump = False
@@ -244,7 +249,8 @@ class Bot:
                 self.f = d
             else:
                 self.vx -= _sign(self.vx) * min(abs(self.vx), FRICTION * h)
-            self.vx = max(-run, min(run, self.vx))
+            if not stunned:  # a stunned body keeps its knockback until friction eats it
+                self.vx = max(-run, min(run, self.vx))
             self.jump_buf = max(0.0, self.jump_buf - h)
             self.coyote = 0.1 if self.ground else max(0.0, self.coyote - h)
             if self.jump_buf > 0 and self.coyote > 0 and not stunned:

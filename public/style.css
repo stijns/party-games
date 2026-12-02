@@ -170,3 +170,11 @@ canvas {
     touch-action: none; user-select: none;
   }
 }
+
+/* results: this round + party standings side by side */
+.tables { display: flex; gap: 24px; flex-wrap: wrap; justify-content: center; width: 100%; }
+.tables > div { flex: 1; min-width: 200px; }
+.tables h3 { margin: 0 0 4px; text-align: center; font-size: 1.1rem; }
+.overlay .tables ol { font-size: 1.05rem; }
+.overlay .tables ol.round { list-style: none; padding-left: 0; }
+.tables li.me { font-weight: bold; text-decoration: underline wavy var(--coral); }

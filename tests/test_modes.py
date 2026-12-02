@@ -1,7 +1,9 @@
 import random
 
 from bots import Bot, build_graph, platform_below, shortest_path
-from game import (LEVEL, LIVES, MAX_PLAYERS, MODES, PLATFORMS, PH, Room)
+from game import (FRENZY_COINS, FRENZY_SECONDS, GOLD_VALUE, LEVEL, LIVES,
+                  MAX_PLAYERS, MODES, PLATFORMS, PH, SIZZLE_SECONDS, WAVE_FIRST, WAVE_GAP,
+                  Room)
 
 
 def make_room(mode, humans=2, bots=0, seed=1):
@@ -152,10 +154,85 @@ def test_crown_hill_scores_while_standing_on_it_and_moves():
     for _ in range(45):
         t += 0.05
         room.update(t)
-    assert a.score == 2 and b.score == 0
+    # alone on the hill: King, double points
+    assert a.score == 4 and b.score == 0 and room.king == a.id
+    # share the hill: one point a second each, no King
+    b.x, b.y = a.x + 20, a.y
+    events = room.update(t + 0.05)
+    assert room.king is None and {"t": "king", "id": None, "count": 2} in events
+    for _ in range(20):
+        t += 0.05
+        room.update(t + 0.05)
+    assert a.score == 5 and b.score == 1
+    # the next platform is announced before the crown moves there
     first = room.hill
+    events = room.update(room.hill_ends - 1)
+    soon = next(e for e in events if e["t"] == "hill_soon")
+    assert soon["index"] != first and room.hill_next == soon["index"]
     events = room.update(room.hill_ends + 0.01)
-    assert room.hill != first and {"t": "hill", "index": room.hill} in events
+    assert room.hill == soon["index"] and {"t": "hill", "index": room.hill} in events
+
+
+def test_hot_potato_sizzles_before_it_pops():
+    room, _, _ = make_room("potato", humans=3)
+    room.start_round(now=0)
+    for p in room.players.values():  # keep everyone apart
+        p.x, p.y = 100 + 300 * list(room.players).index(p.id), 475
+    assert not any(e["t"] == "sizzle" for e in room.update(room.fuse_ends - SIZZLE_SECONDS - 1))
+    events = room.update(room.fuse_ends - SIZZLE_SECONDS + 0.1)
+    assert {"t": "sizzle", "holder": room.bomb} in events and room.snapshot(0)["sizzling"]
+    assert not any(e["t"] == "sizzle" for e in room.update(room.fuse_ends - 1))
+
+
+def test_golden_buttons_and_frenzy():
+    room, (a, _), _ = make_room("buttons")
+    room.start_round(now=0)
+    cid, (cx, cy) = next(iter(room.coins.items()))
+    room.golden = {cid}
+    a.x, a.y = cx, cy
+    assert room.grab(a.id, cid) and a.score == GOLD_VALUE and not room.golden
+    for p in room.players.values():  # out of the way: buttons never spawn next to people
+        p.x, p.y = 480, -150
+    events = room.update(MODES["buttons"]["seconds"] - FRENZY_SECONDS + 0.1)
+    assert any(e["t"] == "frenzy" for e in events)
+    assert room.frenzy and len(room.coins) == FRENZY_COINS
+
+
+def test_buttons_never_spawn_next_to_a_player():
+    room, (a, b), _ = make_room("buttons")
+    room.start_round(now=0)
+    for _ in range(30):
+        cid, (cx, cy) = next(iter(room.coins.items()))
+        a.x, a.y = cx, cy
+        assert room.grab(a.id, cid)
+        room.fill_coins()
+        for x, y in room.coins.values():
+            for p in (a, b):
+                assert (p.x - x) ** 2 + (p.y - y) ** 2 >= 90 ** 2
+
+
+def test_stomp_knocks_bots_away():
+    room, (a,), (bot,) = make_room("buttons", humans=1, bots=1)
+    room.start_round(now=0)
+    body = room.bots[bot.id]
+    body.place(200, 475)
+    bot.x, bot.y = 200, 475
+    a.x, a.y = 190, 435
+    assert room.stomp(a.id, bot.id, now=1)
+    event = room.bonk_event(a.id, bot.id)
+    assert event["dir"] == 1 and event["stole"] is False
+    assert body.vx > 300 and body.vy < 0
+
+
+def test_party_points_add_up_across_rounds():
+    room, (a, b, c, d), _ = make_room("buttons", humans=4)
+    for _ in range(2):
+        room.start_round(now=0)
+        a.score, b.score, c.score, d.score = 5, 5, 2, 0
+        room.tick(now=1000)
+    # a and b tie for first, c is third (no second place), d scored nothing
+    assert (a.party, b.party, c.party, d.party) == (6, 6, 2, 0)
+    assert room.snapshot(0)["players"][0]["party"] == 6
 
 
 def test_stomps_only_steal_points_in_point_modes():
@@ -184,6 +261,19 @@ def test_pencil_rain_hits_and_knocks_out():
     # with only one left standing the round ends and the survivor gets a bonus
     assert room.state == "results"
     assert b.score > a.score
+
+
+def test_pencil_rain_waves_leave_a_gap():
+    room, (a, b), _ = make_room("rain")
+    room.start_round(now=0)
+    room.next_drop = 1e9
+    a.x, a.y, b.x, b.y = 20, 475, 940, 475
+    events = room.update(WAVE_FIRST + 0.01)
+    wave = next(e for e in events if e["t"] == "wave")
+    xs = [e["x"] for e in events if e["t"] == "drop"]
+    assert len(xs) > 15
+    assert all(abs(x - wave["gap"]) > WAVE_GAP / 2 for x in xs)
+    assert any(abs(x - wave["gap"]) < WAVE_GAP / 2 + 40 for x in xs)
 
 
 def test_pencil_rain_grace_period():
