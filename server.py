@@ -11,7 +11,7 @@ from pathlib import Path
 
 from aiohttp import WSMsgType, web
 
-from game import LEVEL, MODES, Room, new_room_code
+from game import LEVEL, MODES, THEMES, Room, new_room_code
 
 PUBLIC = Path(__file__).parent / "public"
 log = logging.getLogger("papercut")
@@ -62,6 +62,7 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
                 if kind == "create":
                     code = new_room_code(set(rooms))
                     rooms[code] = Room(code)
+                    rooms[code].set_theme(str(msg.get("theme")))
                 else:
                     code = str(msg.get("room", "")).strip().upper()
                     if code not in rooms:
@@ -75,7 +76,7 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
                 room, pid = rooms[code], player.id
                 app[SOCKETS].setdefault(code, {})[pid] = ws
                 await send(ws, {"t": "welcome", "you": pid, "level": LEVEL,
-                                "modes": MODES, "room": room.snapshot()})
+                                "modes": MODES, "themes": THEMES, "room": room.snapshot()})
                 await broadcast(app, code, {"t": "joined", "player": player.public(),
                                             "host": room.host}, exclude=pid)
                 continue
@@ -104,6 +105,9 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
                     await broadcast(app, room.code, {"t": "state", "room": room.snapshot()})
             elif kind == "mode":
                 if pid == room.host and room.set_mode(str(msg.get("mode"))):
+                    await broadcast(app, room.code, {"t": "state", "room": room.snapshot()})
+            elif kind == "theme":
+                if pid == room.host and room.set_theme(str(msg.get("theme"))):
                     await broadcast(app, room.code, {"t": "state", "room": room.snapshot()})
             elif kind == "addbot":
                 if pid == room.host and room.state != "playing":

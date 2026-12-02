@@ -103,3 +103,12 @@ def test_move_clamps_positions():
     room, (a, _) = make_room()
     room.move(a.id, 1e9, -1e9)
     assert a.x <= 1010 and a.y >= -200
+
+
+def test_theme_defaults_and_validation():
+    from game import DEFAULT_THEME, THEMES, Room
+    room = Room("ABCD")
+    assert room.theme == DEFAULT_THEME and room.snapshot()["theme"] == DEFAULT_THEME
+    assert len(THEMES) >= 2
+    assert not room.set_theme("bogus") and room.theme == DEFAULT_THEME
+    assert room.set_theme("winter") and room.snapshot()["theme"] == "winter"

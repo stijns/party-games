@@ -110,7 +110,7 @@ input {
 canvas {
   display: block; width: 100%; height: auto; aspect-ratio: 16 / 9;
   border: 4px solid var(--ink); box-shadow: 8px 8px 0 var(--ink);
-  background: #bfe6df; image-rendering: auto;
+  background: var(--canvas-bg, #bfe6df); image-rendering: auto;
 }
 .overlay {
   position: absolute; inset: 0; display: grid; place-items: center;
@@ -178,3 +178,23 @@ canvas {
 .overlay .tables ol { font-size: 1.05rem; }
 .overlay .tables ol.round { list-style: none; padding-left: 0; }
 .tables li.me { font-weight: bold; text-decoration: underline wavy var(--coral); }
+
+/* art theme picker (host) */
+.themes { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.theme {
+  font: inherit; font-weight: bold; cursor: pointer; color: var(--ink);
+  padding: 4px 10px; background: var(--paper); border: 2px solid var(--ink); border-radius: 6px;
+  box-shadow: 2px 2px 0 var(--ink);
+}
+.theme.on { background: var(--mustard); }
+
+/* winter theme: a midnight-blue page around the snowy canvas */
+body[data-theme="winter"] {
+  --kraft: #262c5c;
+  --kraft-dark: #3a4280;
+  --canvas-bg: #2a3170;
+}
+body[data-theme="winter"] .hud, body[data-theme="winter"] .help,
+body[data-theme="winter"] .tagline { color: #eef3ff; }
+body[data-theme="winter"] .btn, body[data-theme="winter"] .card,
+body[data-theme="winter"] .polaroid, body[data-theme="winter"] .room b { color: var(--ink); }

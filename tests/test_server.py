@@ -129,3 +129,25 @@ async def test_guests_cannot_add_bots_and_bots_dont_keep_rooms(client):
             break
         await asyncio.sleep(0.02)
     assert code not in client.server.app[ROOMS]
+
+
+async def test_host_picks_art_theme(client):
+    a = await client.ws_connect("/ws")
+    await a.send_json({"t": "create", "name": "Ann", "theme": "winter"})
+    welcome = await a.receive_json()
+    assert set(welcome["themes"]) >= {"paper", "winter"}
+    assert welcome["room"]["theme"] == "winter"
+    code = welcome["room"]["code"]
+
+    b = await client.ws_connect("/ws")
+    await b.send_json({"t": "join", "room": code, "name": "Bob"})
+    assert (await b.receive_json())["room"]["theme"] == "winter"
+    await a.receive_json()  # joined
+
+    await b.send_json({"t": "theme", "theme": "paper"})  # not the host: ignored
+    await a.send_json({"t": "theme", "theme": "nope"})   # unknown: ignored
+    await a.send_json({"t": "theme", "theme": "paper"})
+    st = await b.receive_json()
+    assert st["t"] == "state" and st["room"]["theme"] == "paper"
+    await a.close()
+    await b.close()

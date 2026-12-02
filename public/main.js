@@ -9,7 +9,7 @@ const EMOTES = ["🎉", "😂", "😱", "👋"];
 const ICE = [{ urls: "stun:stun.l.google.com:19302" }];
 
 const state = {
-  ws: null, me: null, room: null, level: null, modes: {},
+  ws: null, me: null, room: null, level: null, modes: {}, themes: {},
   players: new Map(),   // id -> {id,name,color,score,x,y,tx,ty,vx,vy,f,s,emote,video}
   coins: new Map(),     // id -> {x,y,pending}
   drops: new Map(),     // pencil rain: id -> {x,y,speed}
@@ -131,7 +131,7 @@ $("cam-btn").onclick = async () => {
   }
 };
 
-$("create-btn").onclick = () => connect({ t: "create" });
+$("create-btn").onclick = () => connect({ t: "create", theme: localStorage.getItem("pp-theme") || "paper" });
 $("join-btn").onclick = () => {
   const room = $("code").value.trim().toUpperCase();
   if (room.length !== 4) { $("lobby-error").textContent = "Room codes are 4 letters."; return; }
@@ -167,6 +167,7 @@ function onMessage(m) {
       state.me = m.you;
       state.level = m.level;
       state.modes = m.modes || {};
+      state.themes = m.themes || {};
       enterRoom(m.room);
       for (const p of m.room.players) if (p.id !== state.me && !p.bot) startPeer(p.id, true);
       break;
@@ -250,7 +251,7 @@ function onMessage(m) {
       break;
     case "wave":
       state.wave = { gap: m.gap, width: m.width, until: performance.now() + 3200 };
-      announce("✏️ PENCIL WAVE!", "Run to the gap!", "#7d6bff", 1.6);
+      announce(`✏️ ${T.dropWord.toUpperCase()} WAVE!`, "Run to the gap!", "#7d6bff", 1.6);
       sfx("wave");
       break;
     case "hit": {
@@ -267,7 +268,7 @@ function onMessage(m) {
       if (m.id === state.me) {
         state.flash = 1;
         shake(14);
-        if (m.out) announce("✏️ Pencilled out!", "Watch the others as a ghost", "#ff6b5b");
+        if (m.out) announce(T.outText, "Watch the others as a ghost", "#ff6b5b");
       }
       sfx("hit");
       renderStrip();
@@ -352,7 +353,8 @@ function enterRoom(room) {
 
 function applyRoom(room) {
   const prev = state.room?.state;
-  state.room = { code: room.code, state: room.state, host: room.host, mode: room.mode,
+  setTheme(room.theme || "paper");
+  state.room = { code: room.code, state: room.state, host: room.host, mode: room.mode, theme: room.theme || "paper",
                  bomb: room.bomb, hill: room.hill, hillNext: room.hillNext, king: room.king,
                  sizzling: !!room.sizzling, frenzy: !!room.frenzy,
                  endsAt: performance.now() + room.timeLeft * 1000 };
@@ -549,7 +551,8 @@ function hostControls(isHost) {
       <p class="blurb"></p>
       <div class="bots"><span>Bots: <b>${bots}</b></span>
         <button class="btn small alt" data-act="addbot" type="button" ${full ? "disabled" : ""}>+ Add bot</button>
-        <button class="btn small ghost" data-act="kickbot" type="button" ${bots ? "" : "disabled"}>− Remove bot</button></div>`;
+        <button class="btn small ghost" data-act="kickbot" type="button" ${bots ? "" : "disabled"}>− Remove bot</button></div>
+      <div class="themes" role="radiogroup" aria-label="Art theme"><span>Art:</span></div>`;
     const row = box.querySelector(".modes");
     for (const [key, m] of modes) {
       const b = document.createElement("button");
@@ -562,6 +565,18 @@ function hostControls(isHost) {
       b.querySelector(".label").textContent = m.name;
       b.onclick = () => send({ t: "mode", mode: key });
       row.append(b);
+    }
+    const themes = box.querySelector(".themes");
+    for (const [key, th] of Object.entries(state.themes)) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "theme" + (key === state.room.theme ? " on" : "");
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", key === state.room.theme);
+      b.title = th.blurb || "";
+      b.textContent = `${th.icon} ${th.name}`;
+      b.onclick = () => send({ t: "theme", theme: key });
+      themes.append(b);
     }
     box.querySelector('[data-act="addbot"]').onclick = () => send({ t: "addbot" });
     box.querySelector('[data-act="kickbot"]').onclick = () => send({ t: "kickbot" });
@@ -739,6 +754,49 @@ function step(dt) {
 const canvas = $("canvas");
 const ctx = canvas.getContext("2d");
 
+// ---------------------------------------------------------------- art themes
+// Everything theme-specific lives here: palettes plus a few shape choices
+// (what hangs from the sky, what falls in Pencil Rain, ambient weather).
+// The host picks the room's theme; the list of names comes from game.py THEMES.
+const THEMES = {
+  paper: {
+    sky: ["#9fdcd4", "#f6e6c4"],
+    orb: { kind: "sun", color: "#ffb54a", x: 780, y: 110 },
+    hills: [["#c9b8f0", 330, 70, 1], ["#8fcfb0", 380, 55, 2], ["#e9a28f", 430, 40, 3]],
+    hang: "cloud", hangColor: "#fffaf0", string: "rgba(43,34,51,.5)",
+    plat: { big: "#c7965f", small: "#d9a86c", ribs: "rgba(255,255,255,.18)",
+            tops: ["#5fcf6b", "#3fb8af", "#ff8fc7"], stitch: "rgba(255,250,240,.85)" },
+    coin: { fill: "#ffc94a", ring: "#c98a1a", gold: "#ffdf3a", goldRing: "#e07a00", holes: "#2b2233" },
+    drop: "pencil", dropWord: "pencil", outText: "✏️ Pencilled out!",
+    confetti: ["#ff6b5b", "#3fb8af", "#ffc94a", "#7d6bff", "#ff8fc7"],
+    weather: null,
+    canvasBg: "#bfe6df",
+  },
+  winter: {
+    sky: ["#1b2150", "#6b6fb3"],
+    orb: { kind: "moon", color: "#f6efc6", x: 170, y: 105 },
+    hills: [["#7f8cc9", 330, 70, 1], ["#b8c7ee", 385, 55, 2], ["#eef3ff", 435, 40, 3]],
+    hang: "flake", hangColor: "#eaf2ff", string: "rgba(234,242,255,.55)",
+    plat: { big: "#9a5b3a", small: "#b06d45", ribs: "rgba(255,255,255,.1)",
+            tops: ["#ffffff", "#f2f7ff", "#ffffff"], stitch: "rgba(255,255,255,.95)", icing: true },
+    coin: { fill: "#ff6b6b", ring: "#b23a3a", gold: "#ffdf3a", goldRing: "#e07a00", holes: "#fffaf0" },
+    drop: "icicle", dropWord: "icicle", outText: "🧊 Iced out!",
+    confetti: ["#ffffff", "#bfe3ff", "#ff6b6b", "#5fcf6b", "#ffdf3a"],
+    weather: "snow",
+    canvasBg: "#2a3170",
+  },
+};
+let T = THEMES.paper;
+let themeKey = "paper";
+function setTheme(key) {
+  if (!THEMES[key] || key === themeKey) return;
+  themeKey = key;
+  T = THEMES[key];
+  bgCache = null;
+  document.body.dataset.theme = key;
+  localStorage.setItem("pp-theme", key);
+}
+
 // Deterministic pseudo-random so torn edges don't flicker.
 function rand(seed) { const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
 
@@ -773,17 +831,34 @@ function drawBackground(t) {
     bgCache.width = W; bgCache.height = H;
     const g = bgCache.getContext("2d");
     const sky = g.createLinearGradient(0, 0, 0, H);
-    sky.addColorStop(0, "#9fdcd4"); sky.addColorStop(1, "#f6e6c4");
+    sky.addColorStop(0, T.sky[0]); sky.addColorStop(1, T.sky[1]);
     g.fillStyle = sky; g.fillRect(0, 0, W, H);
-    // halftone sun
-    g.fillStyle = "#ffb54a";
-    for (let y = -90; y <= 90; y += 9) for (let x = -90; x <= 90; x += 9) {
-      const d = Math.hypot(x, y);
-      if (d < 90) { g.beginPath(); g.arc(780 + x, 110 + y, 3.8 * (1 - d / 130), 0, 7); g.fill(); }
+    const o = T.orb;
+    if (o.kind === "moon") {
+      // pinprick paper stars, then a cut-out crescent moon
+      for (let i = 0; i < 70; i++) {
+        g.fillStyle = `rgba(255,250,230,${0.35 + rand(i * 7) * 0.6})`;
+        g.beginPath(); g.arc(rand(i) * W, rand(i + 300) * 300, 0.8 + rand(i + 600) * 1.6, 0, 7); g.fill();
+      }
+      g.save();
+      g.shadowColor = "rgba(246,239,198,.55)"; g.shadowBlur = 40;
+      g.fillStyle = o.color;
+      g.beginPath(); g.arc(o.x, o.y, 54, 0, 7); g.fill();
+      g.restore();
+      g.fillStyle = "rgba(43,34,51,.12)";
+      for (const [dx, dy, r] of [[-16, -12, 9], [14, 10, 12], [-6, 22, 6], [22, -18, 5]]) {
+        g.beginPath(); g.arc(o.x + dx, o.y + dy, r, 0, 7); g.fill();
+      }
+    } else {
+      // halftone sun
+      g.fillStyle = o.color;
+      for (let y = -90; y <= 90; y += 9) for (let x = -90; x <= 90; x += 9) {
+        const d = Math.hypot(x, y);
+        if (d < 90) { g.beginPath(); g.arc(o.x + x, o.y + y, 3.8 * (1 - d / 130), 0, 7); g.fill(); }
+      }
     }
     // layered paper hills
-    const hills = [["#c9b8f0", 330, 70, 1], ["#8fcfb0", 380, 55, 2], ["#e9a28f", 430, 40, 3]];
-    for (const [col, base, amp, s] of hills) {
+    for (const [col, base, amp, s] of T.hills) {
       g.save();
       g.shadowColor = "rgba(43,34,51,.25)"; g.shadowOffsetY = -4; g.shadowBlur = 0;
       g.fillStyle = col;
@@ -798,22 +873,61 @@ function drawBackground(t) {
     g.fillStyle = paperGrain; g.fillRect(0, 0, W, H);
   }
   ctx.drawImage(bgCache, 0, 0);
-  // hanging paper clouds sway on strings
+  // hanging paper clouds (or snowflakes) sway on strings
   for (let i = 0; i < 4; i++) {
     const cx = 110 + i * 230 + (i % 2) * 30, len = 40 + (i % 3) * 25;
     const sway = Math.sin(t / 1400 + i * 1.7) * 0.06;
     ctx.save();
     ctx.translate(cx, 0); ctx.rotate(sway);
-    ctx.strokeStyle = "rgba(43,34,51,.5)"; ctx.lineWidth = 1.5;
+    ctx.strokeStyle = T.string; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, len); ctx.stroke();
     ctx.translate(0, len + 18);
-    paperBlob(() => {
+    if (T.hang === "flake") drawFlake(t, i);
+    else paperBlob(() => {
       ctx.beginPath();
       ctx.arc(-26, 4, 18, 0, 7); ctx.arc(0, -6, 24, 0, 7); ctx.arc(28, 4, 16, 0, 7);
       ctx.rect(-40, 4, 80, 16);
-    }, "#fffaf0");
+    }, T.hangColor);
     ctx.restore();
   }
+}
+
+// A folded-and-cut paper snowflake, slowly turning on its string.
+function drawFlake(t, i) {
+  ctx.rotate(Math.sin(t / 2000 + i) * 0.4);
+  const r = 22 + (i % 2) * 6;
+  paperBlob(() => {
+    ctx.beginPath();
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2, rr = k % 2 ? r * 0.42 : r;
+      ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+    }
+    ctx.closePath();
+  }, T.hangColor, 2);
+  // cut-out holes
+  ctx.fillStyle = T.sky[0];
+  ctx.beginPath(); ctx.arc(0, 0, 4, 0, 7); ctx.fill();
+  for (let k = 0; k < 6; k++) {
+    const a = (k / 6) * Math.PI * 2;
+    ctx.beginPath(); ctx.arc(Math.cos(a) * r * 0.62, Math.sin(a) * r * 0.62, 2.2, 0, 7); ctx.fill();
+  }
+}
+
+// Ambient weather drawn over the scene (the winter theme's snowfall).
+const snowflakes = Array.from({ length: 70 }, (_, i) => ({
+  x: rand(i * 3) * W, y: rand(i * 5 + 1) * H, r: 1.5 + rand(i * 11) * 2.5, v: 25 + rand(i * 13) * 45,
+}));
+function drawWeather(t, dt) {
+  if (T.weather !== "snow") return;
+  ctx.save();
+  ctx.fillStyle = "rgba(255,255,255,.85)";
+  for (const f of snowflakes) {
+    f.y += f.v * dt;
+    if (f.y > H + 5) { f.y = -5; f.x = Math.random() * W; }
+    const x = f.x + Math.sin(t / 900 + f.r * 7) * 12;
+    ctx.beginPath(); ctx.arc(x, f.y, f.r, 0, 7); ctx.fill();
+  }
+  ctx.restore();
 }
 
 // Fill a shape like a paper cut-out: dark offset shadow, white border, coloured face.
@@ -833,20 +947,32 @@ function drawPlatforms() {
     ctx.translate(4, 6); tornRect(ctx, x, y, w, h, i * 13); ctx.fillStyle = "rgba(43,34,51,.3)"; ctx.fill();
     ctx.restore();
     tornRect(ctx, x, y, w, big ? h + 10 : h, i * 13);
-    ctx.fillStyle = big ? "#c7965f" : "#d9a86c"; ctx.fill();
+    ctx.fillStyle = big ? T.plat.big : T.plat.small; ctx.fill();
     // corrugated cardboard stripe
     ctx.save(); ctx.clip();
-    ctx.fillStyle = "rgba(255,255,255,.18)";
+    ctx.fillStyle = T.plat.ribs;
     for (let sx = x; sx < x + w; sx += 10) ctx.fillRect(sx, y + 8, 4, h);
     ctx.fillStyle = paperGrain; ctx.fillRect(x, y, w, h + 10);
     ctx.restore();
     // grass-paper top strip
     tornRect(ctx, x - 2, y - 4, w + 4, 10, i * 31 + 7, 4);
-    ctx.fillStyle = ["#5fcf6b", "#3fb8af", "#ff8fc7"][i % 3]; ctx.fill();
-    // stitching
-    ctx.setLineDash([6, 5]); ctx.strokeStyle = "rgba(255,250,240,.85)"; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(x + 8, y + 12); ctx.lineTo(x + w - 8, y + 12); ctx.stroke();
-    ctx.setLineDash([]);
+    ctx.fillStyle = T.plat.tops[i % 3]; ctx.fill();
+    if (T.plat.icing) {
+      // snow drips hanging off the edge, and a wavy icing line instead of stitches
+      for (let dx = x + 10; dx < x + w - 6; dx += 26) {
+        const len = 5 + rand(i * 7 + dx) * 9;
+        ctx.beginPath(); ctx.ellipse(dx, y + 5, 4, len, 0, 0, 7); ctx.fill();
+      }
+      ctx.strokeStyle = T.plat.stitch; ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      for (let sx = x + 8; sx <= x + w - 8; sx += 4) ctx.lineTo(sx, y + (big ? 24 : 15) + Math.sin(sx / 6) * 3);
+      ctx.stroke();
+    } else {
+      // stitching
+      ctx.setLineDash([6, 5]); ctx.strokeStyle = T.plat.stitch; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x + 8, y + 12); ctx.lineTo(x + w - 8, y + 12); ctx.stroke();
+      ctx.setLineDash([]);
+    }
   });
 }
 
@@ -872,10 +998,10 @@ function drawCoins(t) {
       ctx.scale(1.35, 1.35);
     }
     ctx.scale(Math.max(0.25, Math.abs(spin)) * pop, pop);
-    paperBlob(() => { ctx.beginPath(); ctx.arc(0, 0, 14, 0, 7); }, c.gold ? "#ffdf3a" : "#ffc94a", 2.5);
-    ctx.strokeStyle = c.gold ? "#e07a00" : "#c98a1a"; ctx.lineWidth = 2;
+    paperBlob(() => { ctx.beginPath(); ctx.arc(0, 0, 14, 0, 7); }, c.gold ? T.coin.gold : T.coin.fill, 2.5);
+    ctx.strokeStyle = c.gold ? T.coin.goldRing : T.coin.ring; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(0, 0, 9, 0, 7); ctx.stroke();
-    ctx.fillStyle = "#2b2233";
+    ctx.fillStyle = c.gold ? "#2b2233" : T.coin.holes;
     for (const [dx, dy] of [[-3, -3], [3, -3], [-3, 3], [3, 3]]) { ctx.beginPath(); ctx.arc(dx, dy, 1.8, 0, 7); ctx.fill(); }
     ctx.restore();
   }
@@ -1172,6 +1298,7 @@ function drawDrops(dt) {
     }
     ctx.save();
     ctx.translate(d.x, d.y);
+    if (T.drop === "icicle") { drawIcicle(); ctx.restore(); continue; }
     paperBlob(() => {
       ctx.beginPath();
       ctx.moveTo(0, 0); ctx.lineTo(-7, -16); ctx.lineTo(-7, -70); ctx.lineTo(7, -70); ctx.lineTo(7, -16); ctx.closePath();
@@ -1187,8 +1314,23 @@ function drawDrops(dt) {
   }
 }
 
+// Winter stand-in for a pencil: a paper icicle with a lump of snow on top. Tip at 0,0.
+function drawIcicle() {
+  paperBlob(() => {
+    ctx.beginPath();
+    ctx.moveTo(0, 0); ctx.lineTo(-4, -22); ctx.lineTo(-9, -48); ctx.lineTo(-10, -76);
+    ctx.lineTo(10, -76); ctx.lineTo(8, -52); ctx.lineTo(4, -24); ctx.closePath();
+  }, "#bfe3ff", 2);
+  ctx.fillStyle = "rgba(255,255,255,.75)";
+  ctx.beginPath(); ctx.moveTo(-1, -6); ctx.lineTo(-5, -50); ctx.lineTo(-1, -70); ctx.lineTo(1, -50); ctx.closePath(); ctx.fill();
+  paperBlob(() => {
+    ctx.beginPath();
+    ctx.arc(-8, -78, 7, 0, 7); ctx.arc(2, -83, 9, 0, 7); ctx.arc(10, -78, 6, 0, 7);
+  }, "#ffffff", 1.5);
+}
+
 function burst(x, y, color, spread = 0) {
-  const cols = ["#ff6b5b", "#3fb8af", "#ffc94a", "#7d6bff", "#ff8fc7"];
+  const cols = T.confetti;
   const n = spread ? 1 : 14;
   for (let i = 0; i < n; i++) {
     state.confetti.push({
@@ -1224,7 +1366,7 @@ function hudText(left) {
       return `${clock} — 👑 ${r.king ? `${nameOf(r.king)} is King — knock them off!` : "stand on the crown platform!"}`;
     case "rain":
       if (me?.out) return `✏️ You're out — ${alive} left`;
-      return `${clock} — ✏️ dodge the pencils!`;
+      return `${clock} — ✏️ dodge the ${T.dropWord}s!`;
     default:
       return `${clock} — ${r.frenzy ? "🔘 FRENZY! grab everything!" : "grab the buttons!"}`;
   }
@@ -1285,6 +1427,7 @@ function loop(t) {
   for (const p of sorted) drawPlayer(p, t, p.id === state.me);
   drawDrops(dt);
   drawBooms(t);
+  drawWeather(t, dt);
   drawConfetti(dt);
   drawPops(t);
   ctx.restore();
@@ -1292,3 +1435,6 @@ function loop(t) {
   drawBanner(t);
   requestAnimationFrame(loop);
 }
+
+// Dress the lobby page in the theme you last played with.
+setTheme(localStorage.getItem("pp-theme") || "paper");
