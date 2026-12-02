@@ -51,6 +51,23 @@ WAVE_FIRST = 20.0     # first pencil wave (a wall of pencils with one gap)
 WAVE_EVERY = 15.0
 WAVE_GAP = 150
 WAVE_SPEED = 250
+# Color Panic (think Hexagon Heat): a colour is called, stand on a platform of that colour
+COLOR_COUNT = 4
+COLOR_FIRST = 2.5     # first call this long after the start
+COLOR_REST = 1.8      # pause between the zap and the next call
+# Block Party: headbutt ? blocks from below for a random prize
+BLOCK_SPOTS = [(350, 380), (610, 380), (900, 380), (210, 270), (750, 270),
+               (140, 100), (820, 100), (480, 190), (480, 30), (60, 380)]
+BLOCKS_ON = 3
+BLOCK_RESPAWN = 1.2
+LUCKY_CHANCE = 0.12   # a golden block only holds big prizes
+BLOCK_PRIZES = ((1, 35), (2, 25), (3, 15), (5, 7), (-2, 18))   # (points, weight); -2 is a dud bomb
+LUCKY_PRIZES = ((5, 60), (8, 40))
+BUMP_COOLDOWN = 0.35
+# Star Chase: grab the star and hold it; stomp whoever has it to steal it
+STAR_SLOW = 0.9       # the holder runs a bit slower so people can catch up
+STAR_GRACE = 1.2      # a fresh holder can't be robbed straight away
+STAR_RUSH = 20.0      # the last seconds score double
 # Party standings: points for 1st/2nd/3rd place in each round, kept across rounds.
 PARTY_POINTS = (3, 2, 1)
 
@@ -67,7 +84,19 @@ MODES = {
     "rain": {"name": "Pencil Rain", "icon": "\u270f\ufe0f", "seconds": 90,
              "blurb": "Dodge the falling pencils and find the gap in each pencil wave. Three hits "
                       "and you're out; last one standing wins."},
+    "color": {"name": "Color Panic", "icon": "\U0001f3a8", "seconds": 120,
+              "blurb": "A colour gets called: get onto a platform of that colour before the "
+                       "countdown ends, or you're zapped out. It gets faster every call."},
+    "blocks": {"name": "Block Party", "icon": "\u2753", "seconds": 75,
+               "blurb": "Jump into the ? blocks from below for 1-5 points (golden ones hold "
+                        "more). Some hide a dud bomb that costs you 2."},
+    "star": {"name": "Star Chase", "icon": "\u2b50", "seconds": 75,
+             "blurb": "Grab the star and hold on: it scores every second, double in the last "
+                      "20. Stomp whoever has it to steal it."},
 }
+
+# Modes where you can be knocked out (latecomers watch as ghosts).
+ELIMINATION = ("potato", "rain", "color")
 
 # Art themes. The host picks one for the room; every client draws the level in it.
 # The drawing itself lives in public/main.js (THEMES); this is just the menu.
@@ -185,6 +214,23 @@ class Room:
     next_drop: float = 0.0
     next_wave: float = 0.0
     wave_gap: tuple[float, float] | None = None  # (x, until) of the current wave's gap
+    # Color Panic
+    panels: list[int] = field(default_factory=list)  # colour index per platform
+    call_color: int | None = None
+    call_ends: float = 0.0
+    call_next: float = 0.0
+    calls: int = 0
+    # Block Party
+    blocks: dict[str, tuple[float, float, bool]] = field(default_factory=dict)  # id -> x, y, lucky
+    next_block: float = 0.0
+    last_bump: dict[str, float] = field(default_factory=dict)
+    # Star Chase
+    star: tuple[float, float] | None = None   # where the loose star sits
+    star_holder: str | None = None
+    star_grace: float = 0.0
+    star_rush: bool = False
+    _star_clock: float = 0.0
+    _block_seq: int = 0
     round_started: float = 0.0
     started_with: int = 0
     _coin_seq: int = 0
@@ -204,7 +250,7 @@ class Room:
         x, y = SPAWNS[idx]
         player = Player(id=pid, name=clean_name(name), color=color, x=x, y=y, bot=bot)
         # Joining mid-way through an elimination game: watch as a ghost.
-        player.out = self.state == "playing" and self.mode in ("potato", "rain")
+        player.out = self.state == "playing" and self.mode in ELIMINATION
         self.players[pid] = player
         if self.host is None and not bot:
             self.host = pid
@@ -267,6 +313,7 @@ class Room:
         self.king, self.on_hill_count = None, 0
         self.wave_gap = None
         self._survive_clock = 0.0
+        self._reset_extras()
         spawns = SPAWNS[:]
         self.rng.shuffle(spawns)
         for i, p in enumerate(self.players.values()):
@@ -286,6 +333,21 @@ class Room:
         elif self.mode == "rain":
             self.next_drop = now + 1.5
             self.next_wave = now + WAVE_FIRST
+        elif self.mode == "color":
+            self.panels = [self.rng.randrange(COLOR_COUNT) for _ in PLATFORMS]
+            self.call_next = now + COLOR_FIRST
+        elif self.mode == "blocks":
+            while len(self.blocks) < BLOCKS_ON:
+                self._new_block()
+        elif self.mode == "star":
+            self._drop_star()
+
+    def _reset_extras(self) -> None:
+        self.panels, self.call_color, self.calls = [], None, 0
+        self.blocks.clear()
+        self.last_bump.clear()
+        self.star, self.star_holder, self.star_rush = None, None, False
+        self._star_clock = 0.0
 
     def _end_round(self) -> None:
         self.state = "results"
@@ -294,6 +356,7 @@ class Room:
         self.drops.clear()
         self.bomb, self.hill, self.hill_next = None, None, None
         self.king, self.wave_gap = None, None
+        self._reset_extras()
         self._award_party_points()
 
     def _award_party_points(self) -> None:
@@ -386,7 +449,9 @@ class Room:
             return False
         b.last_bonked = now
         b.stolen = False
-        if b.score > 0 and self.mode in ("buttons", "crown"):
+        if self.mode == "star" and self.star_holder == b.id and now >= self.star_grace:
+            self.star_holder, self.star_grace = a.id, now + STAR_GRACE
+        if b.score > 0 and self.mode in ("buttons", "crown", "blocks"):
             b.score -= 1
             a.score += 1
             b.stolen = True
@@ -400,8 +465,11 @@ class Room:
     def bonk_event(self, pid: str, target: str) -> dict:
         """The message to broadcast after a successful stomp."""
         b = self.players[target]
-        return {"t": "bonk", "by": pid, "target": target, "dir": b.knock,
-                "stole": b.stolen, "scores": self.scores()}
+        msg = {"t": "bonk", "by": pid, "target": target, "dir": b.knock,
+               "stole": b.stolen, "scores": self.scores()}
+        if self.mode == "star":
+            msg["star"] = self.star_holder
+        return msg
 
     def scores(self) -> dict[str, int]:
         return {p.id: p.score for p in self.players.values()}
@@ -549,6 +617,138 @@ class Room:
                                "speed": WAVE_SPEED})
             x += 38.0
 
+    # Color Panic ------------------------------------------------------------
+    def standing_on(self, p: Player) -> int | None:
+        """The platform under the player's feet (or the one they're about to land on)."""
+        feet = p.y + PH / 2
+        under = [(py, i) for i, (px, py, pw, _) in enumerate(PLATFORMS)
+                 if px - 8 <= p.x <= px + pw + 8 and py >= feet - 8]
+        return min(under)[1] if under else None
+
+    def call_seconds(self) -> float:
+        return max(2.6, 5.0 - 0.25 * self.calls)
+
+    def _new_call(self, now: float, events: list) -> None:
+        color = self.rng.randrange(COLOR_COUNT)
+        safe = 3 if self.calls < 3 else 2 if self.calls < 7 else 1
+        chosen = set(self.rng.sample(range(len(PLATFORMS)), safe))
+        others = [c for c in range(COLOR_COUNT) if c != color]
+        self.panels = [color if i in chosen else self.rng.choice(others)
+                       for i in range(len(PLATFORMS))]
+        self.call_color = color
+        self.call_ends = now + self.call_seconds()
+        self.calls += 1
+        events.append({"t": "call", "color": color, "panels": self.panels,
+                       "in": round(self.call_ends - now, 2)})
+
+    def _update_color(self, now: float, events: list) -> None:
+        if self.call_color is None:
+            if now >= self.call_next:
+                self._new_call(now, events)
+            return
+        if now < self.call_ends:
+            return
+        color, self.call_color = self.call_color, None
+        self.call_next = now + COLOR_REST
+        alive = self.active()
+        safe = [p for p in alive if (i := self.standing_on(p)) is not None
+                and self.panels[i] == color]
+        # Everybody missed? Then nobody is out (it'd end the game on a shrug).
+        zapped = [p for p in alive if p not in safe] if safe else []
+        for p in zapped:
+            p.out = True
+        for p in safe:
+            p.score += 1
+        events.append({"t": "zap", "color": color, "out": [p.id for p in zapped],
+                       "safe": [p.id for p in safe], "scores": self.scores()})
+        left = self.active()
+        if self.started_with > 1 and len(left) <= 1:
+            for p in left:
+                p.score += SURVIVOR_BONUS
+            self._end_round()
+            events.append({"t": "state", "room": self.snapshot(now)})
+
+    # Block Party --------------------------------------------------------------
+    def _new_block(self) -> dict | None:
+        taken = {(x, y) for x, y, _ in self.blocks.values()}
+        free = [s for s in BLOCK_SPOTS if s not in taken]
+        if not free:
+            return None
+        x, y = self.rng.choice(free)
+        self._block_seq += 1
+        bid = f"b{self._block_seq}"
+        lucky = self.rng.random() < LUCKY_CHANCE
+        self.blocks[bid] = (x, y, lucky)
+        return {"id": bid, "x": x, "y": y, "lucky": lucky}
+
+    def block_list(self) -> list[dict]:
+        return [{"id": k, "x": x, "y": y, "lucky": lucky}
+                for k, (x, y, lucky) in self.blocks.items()]
+
+    def bump(self, pid: str, bid: str, now: float | None = None) -> dict | None:
+        """Player `pid` headbutted block `bid`. Returns the event to broadcast."""
+        now = time.monotonic() if now is None else now
+        p = self.players.get(pid)
+        if (self.state != "playing" or self.mode != "blocks" or p is None or p.out
+                or bid not in self.blocks or now - self.last_bump.get(pid, -100.0) < BUMP_COOLDOWN):
+            return None
+        x, y, lucky = self.blocks[bid]
+        # head just under the block (positions can be ~100 ms old, so be generous)
+        if abs(p.x - x) > 50 or not -20 <= p.y - y <= 120:
+            return None
+        self.last_bump[pid] = now
+        del self.blocks[bid]
+        prizes = LUCKY_PRIZES if lucky else BLOCK_PRIZES
+        gain = self.rng.choices([g for g, _ in prizes], [w for _, w in prizes])[0]
+        before = p.score
+        p.score = max(0, p.score + gain)
+        if gain < 0:
+            p.last_bonked = now  # the dud stuns you, like a stomp
+        if len(self.blocks) < BLOCKS_ON:
+            self.next_block = max(self.next_block, now + BLOCK_RESPAWN)
+        return {"t": "block", "id": bid, "by": pid, "gain": gain, "lost": before - p.score,
+                "lucky": lucky, "x": x, "y": y, "score": p.score}
+
+    def _update_blocks(self, now: float, events: list) -> None:
+        if len(self.blocks) < BLOCKS_ON and now >= self.next_block:
+            added = self._new_block()
+            self.next_block = now + 0.4
+            if added:
+                events.append({"t": "blocks", "added": [added]})
+
+    # Star Chase -----------------------------------------------------------------
+    def _drop_star(self) -> None:
+        spots = [s for s in COIN_SPOTS if all(
+            (p.x - s[0]) ** 2 + (p.y - s[1]) ** 2 >= 150 ** 2 for p in self.active())]
+        self.star = self.rng.choice(spots or COIN_SPOTS)
+        self.star_holder = None
+
+    def _update_star(self, now: float, dt: float, events: list) -> None:
+        if not self.star_rush and self.round_ends - now <= STAR_RUSH:
+            self.star_rush = True
+            events.append({"t": "rush"})
+        holder = self.players.get(self.star_holder or "")
+        if self.star_holder and (holder is None or holder.out or holder.y > HEIGHT + 60):
+            self._drop_star()  # fell in the pit (or left): the star flies back out
+            events.append({"t": "star", "holder": None, "x": self.star[0], "y": self.star[1],
+                           "dropped": holder.id if holder else None})
+            return
+        if holder is None and self.star:
+            sx, sy = self.star
+            near = [((p.x - sx) ** 2 + (p.y - sy) ** 2, p.id) for p in self.active()]
+            near = [n for n in near if n[0] <= PICKUP_RADIUS ** 2]
+            if near:
+                self.star_holder, self.star = min(near)[1], None
+                self.star_grace = now + STAR_GRACE
+                events.append({"t": "star", "holder": self.star_holder})
+            return
+        if holder is not None:
+            self._star_clock += dt * (2.0 if self.star_rush else 1.0)
+            if self._star_clock >= 1.0:
+                self._star_clock -= 1.0
+                holder.score += 1
+                events.append({"t": "scores", "scores": self.scores()})
+
     # -- bots -----------------------------------------------------------------
     def _bot_goal(self, p: Player, bot: Bot, now: float) -> None:
         if self.state == "playing" and self.mode == "rain" and not p.out:
@@ -599,6 +799,41 @@ class Room:
             target = nearest([q for q in others if self.on_hill(q)])
             if target and self.on_hill(p) and self.rng.random() < 0.3 * bot.skill:
                 bot.goal = (target.x, target.y - 60)
+        elif self.mode == "color":
+            if self.call_color is not None and now >= self.call_ends - self.call_seconds() \
+                    + 0.25 + (1 - bot.skill) * 0.9:
+                spots = [i for i, c in enumerate(self.panels) if c == self.call_color]
+                if bot.target not in [str(i) for i in spots]:
+                    best = min(spots, key=lambda i: abs(PLATFORMS[i][0] + PLATFORMS[i][2] / 2 - p.x)
+                               + 1.5 * abs(PLATFORMS[i][1] - p.y) + self.rng.uniform(0, 60))
+                    bot.target = str(best)
+                px, py, pw, _ = PLATFORMS[int(bot.target)]
+                bot.goal = (px + pw / 2 + bot.offset * (pw / 2 - 25), py - PH / 2)
+            elif self.call_color is None:
+                bot.target = None
+                wander()
+        elif self.mode == "blocks" and self.blocks:
+            if bot.target not in self.blocks:
+                bot.target = min(self.blocks, key=lambda b: (
+                    ((self.blocks[b][0] - p.x) ** 2 + 2 * (self.blocks[b][1] - p.y) ** 2)
+                    * (0.4 if self.blocks[b][2] else 1.0) + self.rng.uniform(0, 30000)))
+            bx, by, _ = self.blocks[bot.target]
+            bot.goal = (bx, by)
+        elif self.mode == "star":
+            holder = self.players.get(self.star_holder or "")
+            if holder is p:
+                chaser = nearest(others)
+                if chaser and (chaser.x - p.x) ** 2 + (chaser.y - p.y) ** 2 < 300 ** 2:
+                    bot.goal = max(SPAWNS, key=lambda s: (s[0] - chaser.x) ** 2
+                                   + (s[1] - chaser.y) ** 2 + self.rng.uniform(0, 30000))
+                else:
+                    wander()
+            elif holder is not None:
+                bot.goal = (holder.x, holder.y - 60)
+            elif self.star:
+                bot.goal = self.star
+            else:
+                wander()
         elif self.mode == "potato" and self.bomb:
             holder = self.players.get(self.bomb)
             if holder is p:
@@ -620,7 +855,7 @@ class Room:
             stunned = now - p.last_bonked < STUN_SECONDS
             self._bot_goal(p, bot, now)
             bot.navigate(now)
-            run = RUN * (1.15 if self.bomb == pid else 1.0)
+            run = RUN * (1.15 if self.bomb == pid else STAR_SLOW if self.star_holder == pid else 1.0)
             if bot.physics(dt, run, stunned):
                 bot.place(*self.rng.choice(SPAWNS))
             p.x, p.y = bot.x, bot.y
@@ -634,6 +869,16 @@ class Room:
                             events.append({"t": "coin", "taken": cid, "by": pid,
                                            "score": p.score, "added": self.fill_coins()})
                             break
+            if playing and self.mode == "blocks" and bot.vy < 0 and not p.out:
+                head = p.y - PH / 2
+                for bid, (bx, by, _) in list(self.blocks.items()):
+                    if abs(bx - p.x) < 17 + PW / 2 - 6 and by - 17 <= head <= by + 17:
+                        bot.vy = 60.0
+                        hit = self.bump(pid, bid, now)
+                        if hit:
+                            events.append(hit)
+                            bot.next_think = now + 0.5 - 0.3 * bot.skill
+                        break
             if bot.vy > 0 and not p.out:
                 feet = p.y + PH / 2
                 for q in self.active():
@@ -673,6 +918,12 @@ class Room:
                 self._update_crown(now, dt, events)
             elif self.mode == "rain":
                 self._update_rain(now, dt, events)
+            elif self.mode == "color":
+                self._update_color(now, events)
+            elif self.mode == "blocks":
+                self._update_blocks(now, events)
+            elif self.mode == "star":
+                self._update_star(now, dt, events)
         self._update_bots(now, dt, events)
         if self.tick(now):
             events.append({"t": "state", "room": self.snapshot(now)})
@@ -696,4 +947,12 @@ class Room:
             "king": self.king,
             "drops": [{"id": k, "x": round(d[0], 1), "y": round(d[1], 1),
                        "speed": round(d[2], 1)} for k, d in self.drops.items()],
+            "panels": self.panels,
+            "callColor": self.call_color,
+            "callLeft": round(max(0.0, self.call_ends - (time.monotonic() if now is None else now)), 2)
+                        if self.call_color is not None else None,
+            "blocks": self.block_list(),
+            "star": list(self.star) if self.star else None,
+            "starHolder": self.star_holder,
+            "starRush": self.star_rush,
         }

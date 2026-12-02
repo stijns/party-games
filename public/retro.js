@@ -564,6 +564,67 @@ const CROWN = sprite("crown", [
 // Centred on the current origin, like the paper crown.
 export function drawCrown(g, s = P) { blit(g, CROWN, -5.5 * s, -4 * s, s); }
 
+// ---------------------------------------------------------------- block party & star chase
+const QBLOCK = [
+  "KKKKKKKKKKKK",
+  "KLLLLLLLLLOK",
+  "KLRYYYYYYROK",
+  "KLYYYYYYYYOK",
+  "KLYYYYYYYYOK",
+  "KLYYYYYYYYOK",
+  "KLYYYYYYYYOK",
+  "KLYYYYYYYYOK",
+  "KLYYYYYYYYOK",
+  "KLRYYYYYYROK",
+  "KOOOOOOOOOOK",
+  "KKKKKKKKKKKK",
+];
+const BLOCK_PAL = [
+  { K, Y: NEON.yellow, L: "#fff3a0", O: "#c97a00", R: "#7a3d00" },
+  { K, Y: NEON.pink, L: "#ffd0f4", O: "#9a1a80", R: "#4a0040" },
+  { K, Y: NEON.cyan, L: "#d0fcff", O: "#1a8a9a", R: "#003a4a" },
+];
+// A "?" block centred on (x, y); lucky ones flicker pink/cyan. `k` scales it in when it spawns.
+export function drawQBlock(g, x, y, t, lucky, k = 1) {
+  const pal = lucky ? 1 + (Math.floor(t / 120) % 2) : 0;
+  const c = sprite(`qblock${pal}`, QBLOCK, BLOCK_PAL[pal]);
+  const s = Math.max(1, Math.round(P * k));
+  blit(g, c, snap(x) - 6 * s, snap(y) - 6 * s, s);
+  if (k < 0.9) return;
+  const bob = Math.floor(t / 300) % 2 ? 0 : -P;
+  ptext(g, lucky ? "!" : "?", snap(x), snap(y) + 12 + bob, { s: 3, color: lucky ? "#ffffff" : "#ffffff" });
+  if (lucky) for (let i = 0; i < 3; i++) {
+    const a = t / 400 + i * 2.1;
+    g.fillStyle = i % 2 ? NEON.cyan : NEON.yellow;
+    g.fillRect(snap(x + Math.cos(a) * 30), snap(y + Math.sin(a) * 30), P * 2, P * 2);
+  }
+}
+
+const STAR = sprite("star", [
+  ".....K.....",
+  "....KYK....",
+  "....KYK....",
+  "KKKKYWYKKKK",
+  "KYYYYYYYYYK",
+  ".KYYKYKYYK.",
+  "..KYKYKYK..",
+  "..KYYYYYK..",
+  ".KYYYKYYYK.",
+  ".KYYK.KYYK.",
+  "KYKK...KKYK",
+  "KKK.....KKK",
+], { K, Y: NEON.yellow, W: "#ffffff" });
+// The star, centred on (x, y), with orbiting sparkle pixels.
+export function drawStar(g, x, y, t, s = P) {
+  blit(g, STAR, snap(x) - 5.5 * s, snap(y) - 6 * s, s);
+  for (let i = 0; i < 4; i++) {
+    const a = t / 250 + i * Math.PI / 2;
+    if (Math.floor(t / 80 + i) % 3 === 0) continue;
+    g.fillStyle = i % 2 ? NEON.pink : NEON.cyan;
+    g.fillRect(snap(x + Math.cos(a) * 9 * s), snap(y + Math.sin(a) * 9 * s), P, P);
+  }
+}
+
 // ---------------------------------------------------------------- players
 const faces = new WeakMap();
 const FACE = 18; // webcam faces are sampled at 18x18 and posterized

@@ -95,6 +95,10 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
                     await broadcast(app, room.code, {
                         "t": "coin", "taken": msg.get("id"), "by": pid,
                         "score": room.players[pid].score, "added": added})
+            elif kind == "bump":
+                hit = room.bump(pid, str(msg.get("id")))
+                if hit:
+                    await broadcast(app, room.code, hit)
             elif kind == "stomp":
                 target = str(msg.get("target"))
                 if room.stomp(pid, target):

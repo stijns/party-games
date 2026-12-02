@@ -7,7 +7,7 @@ turns on their webcam and **their face becomes their character's head**, so it
 feels like you're playing in the same room.
 
 - Make a room, share the 4-letter code (or the `?room=CODE` link), and up to 8 people join.
-- The host picks one of four party games before each round:
+- The host picks one of seven party games (inspired by Mario Party minigames) before each round:
   - 🔘 **Button Snatch**: grab as many sewing buttons as you can in 90 seconds.
     Land on someone's head to steal one. Now and then a sparkly **golden button**
     (worth 3) appears, and the last 15 seconds are a **button frenzy** with a fuller board.
@@ -23,6 +23,18 @@ feels like you're playing in the same room.
     Every 15 seconds a **pencil wave** (a wall of pencils with one gap) comes down;
     the gap is marked in green. You score a point for every second you survive, plus a
     bonus if you're the last one left.
+  - 🎨 **Color Panic** (think Hexagon Heat): every platform has a colour (and a shape,
+    ● ▲ ■ ◆, so it doesn't rely on colour alone). A colour is called with a countdown bar;
+    be on a platform of that colour when it runs out or you're zapped out. Calls get faster
+    and fewer platforms are safe as it goes on. +1 per call survived, +3 for the last one
+    standing. If everybody misses, nobody is out.
+  - ❓ **Block Party** (think Coin Block Blitz): jump into the floating ? blocks from below
+    for 1, 2, 3 or 5 points. Flashing golden "!" blocks hold 5 or 8. Some blocks are a
+    dud bomb that costs 2 points and stuns you. Stomps steal points.
+  - ⭐ **Star Chase**: grab the star and hold it to score a point a second (double in the
+    last 20 s, the **Star Rush**). Stomp whoever has it to steal it; the holder runs a
+    little slower and is safe for a moment after grabbing it. Fall in the pit and the
+    star flies off somewhere else.
 - Land on heads to stun people and **knock them back** in every game. Knocked-out players watch as ghosts.
 - **Party standings**: 1st/2nd/3rd place in a round earn 3/2/1 ⭐, and the stars add up
   over the session. The results card shows the round and the overall standings.
@@ -73,8 +85,8 @@ Without a camera you get a doodled face, and you still see everyone else's camer
 - `server.py` (aiohttp) serves `public/` and runs a WebSocket at `/ws` for rooms,
   position relay and WebRTC signaling.
 - `game.py` holds the server-side rules: rooms, host, game modes, round timer,
-  button spawns, pickups, stomps and knockback, the bomb, the crown, the pencils
-  and party points. Human movement
+  button spawns, pickups, stomps and knockback, the bomb, the crown, the pencils,
+  colour calls, ? blocks, the star and party points. Human movement
   is simulated on each client. `Room.update()` runs 20 times a second from the
   server's game loop.
 - `bots.py` simulates bots on the server, using the same physics as the browser

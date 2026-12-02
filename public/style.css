@@ -121,18 +121,18 @@ canvas {
 .overlay ol { font-size: 1.2rem; margin: 0; padding-left: 1.4em; }
 
 /* game picker + bot controls inside the lobby / results card */
-.overlay { overflow: auto; }
-.overlay .card { pointer-events: auto; gap: 10px; max-width: min(640px, 94%); padding: 16px 20px; }
+.overlay { overflow: auto; place-items: safe center; }
+.overlay .card { pointer-events: auto; gap: 10px; max-width: min(680px, 94%); padding: 16px 20px; }
 .overlay .card p { margin: 0; text-align: center; }
 .setup { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; }
-.modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; width: 100%; }
+.modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; width: 100%; }
 .mode {
   font: inherit; font-weight: bold; cursor: pointer; color: var(--ink);
-  display: flex; flex-direction: column; align-items: center; gap: 2px;
-  padding: 8px 6px; background: var(--paper); border: 3px solid var(--ink); border-radius: 6px;
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 6px 6px; background: var(--paper); border: 3px solid var(--ink); border-radius: 6px;
   box-shadow: 3px 3px 0 var(--ink); transition: transform .08s;
 }
-.mode .icon { font-size: 1.6rem; }
+.mode .icon { font-size: 1.3rem; }
 .mode:hover { transform: rotate(-1.5deg) translateY(-1px); }
 .mode.on { background: var(--mustard); transform: rotate(-1deg); box-shadow: 4px 4px 0 var(--coral); }
 .blurb { font-size: .98rem; opacity: .85; min-height: 1.3em; }

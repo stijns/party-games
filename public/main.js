@@ -1,5 +1,6 @@
 // Papercut Party client: lobby, platformer physics, cut-paper renderer, WebRTC webcams,
-// plus the party-game modes (buttons, hot potato, crown hill, pencil rain) and bots.
+// plus the party-game modes (buttons, hot potato, crown hill, pencil rain, color panic,
+// block party, star chase) and bots.
 
 import * as retro from "./retro.js";
 
@@ -14,6 +15,8 @@ const state = {
   ws: null, me: null, room: null, level: null, modes: {}, themes: {},
   players: new Map(),   // id -> {id,name,color,score,x,y,tx,ty,vx,vy,f,s,emote,video}
   coins: new Map(),     // id -> {x,y,pending}
+  blocks: new Map(),    // block party: id -> {x,y,lucky,born,pending}
+  zap: null,            // color panic: {color,born} right after a zap
   drops: new Map(),     // pencil rain: id -> {x,y,speed}
   flash: 0,             // red flash when you get hit
   booms: [],            // hot potato explosions: {x,y,born}
@@ -26,7 +29,7 @@ const state = {
   banner: null,         // big centre-screen announcement: {text,sub,color,born,dur}
   shake: 0,             // screen shake in pixels, decays every frame
   wave: null,           // pencil rain wave: {gap,width,until}
-  nextTick: 0, lastBeep: 0,
+  nextTick: 0, lastBeep: 0, lastCallBeep: 0,
   lastSend: 0,
 };
 
@@ -89,6 +92,11 @@ const SFX = {
   frenzy: () => notes([523, 659, 784, 1046, 784, 1046, 1319], 0.05, { vol: 0.06 }),
   beep: () => tone(660, 0.08, { vol: 0.06 }),
   go: () => { notes([523, 784], 0.09, { vol: 0.08 }); tone(1046, 0.35, { vol: 0.08, delay: 0.18 }); },
+  call: () => notes([660, 880, 1175], 0.07, { type: "square", vol: 0.07 }),
+  zap: () => { noise(0.35, 0.35, 5000); tone(1800, 0.3, { type: "sawtooth", vol: 0.07, slide: -1600 }); },
+  bump: () => tone(180, 0.08, { type: "square", vol: 0.08, slide: 120 }),
+  dud: () => { noise(0.4, 0.4, 900); tone(200, 0.4, { type: "sine", vol: 0.3, slide: -150 }); },
+  star: () => notes([784, 1046, 1319, 1568], 0.06, { type: "triangle", vol: 0.1 }),
   win: () => { notes([523, 659, 784, 1046, 784, 1046], 0.11, { type: "triangle", vol: 0.12 });
                tone(1319, 0.6, { type: "triangle", vol: 0.1, delay: 0.66 }); },
 };
@@ -278,6 +286,86 @@ function onMessage(m) {
       renderStrip();
       break;
     }
+    case "call": {
+      const pc = panelColor(m.color);
+      state.room.panels = m.panels;
+      state.room.callColor = m.color;
+      state.room.callEndsAt = performance.now() + m.in * 1000;
+      state.room.callLen = m.in;
+      state.zap = null;
+      announce(`${pc.name}!`, `Get on a ${pc.name.toLowerCase()} platform`, pc.color, Math.min(1.6, m.in * 0.6));
+      sfx("call");
+      break;
+    }
+    case "zap": {
+      state.room.callColor = null;
+      state.zap = { color: m.color, born: performance.now() };
+      for (const id of m.out) {
+        const p = state.players.get(id);
+        if (!p) continue;
+        p.out = true; p.squash = 1;
+        burst(p.x, p.y - 30, "#ffffff");
+        popText(p.x, p.y - 90, "ZAPPED!", "#7d6bff");
+      }
+      for (const id of m.safe) {
+        const p = state.players.get(id);
+        if (p) popText(p.x, p.y - 90, "+1", p.color);
+      }
+      setScores(m.scores);
+      sfx("zap");
+      shake(m.out.length ? 10 : 3);
+      if (m.out.length) retro.glitch(200);
+      if (m.out.includes(state.me)) {
+        state.flash = 1;
+        announce("⚡ ZAPPED!", "Watch the others as a ghost", "#7d6bff");
+      } else if (!m.safe.length) announce("Everybody missed!", "Nobody's out — try again", "#ffc94a", 1.2);
+      break;
+    }
+    case "blocks":
+      for (const n of m.added) state.blocks.set(n.id, { x: n.x, y: n.y, lucky: n.lucky, born: performance.now() });
+      break;
+    case "block": {
+      state.blocks.delete(m.id);
+      const p = state.players.get(m.by);
+      if (p) { p.score = m.score; if (m.gain < 0) p.squash = 1; }
+      if (m.gain > 0) {
+        burst(m.x, m.y - 10, m.lucky ? "#ffc94a" : p?.color);
+        if (m.lucky) for (let i = 0; i < 2; i++) burst(m.x, m.y - 10, "#ffc94a");
+        popText(m.x, m.y - 30, `+${m.gain}${m.gain >= 5 ? " ✨" : ""}`, m.lucky ? "#ff9f40" : p?.color);
+        sfx(m.gain >= 5 ? "gold" : "coin", m.by === state.me);
+        if (m.gain >= 5 && m.by !== state.me) popText(m.x, m.y - 54, `${p?.name || "?"} hit the jackpot!`, "#2b2233");
+      } else {
+        state.booms.push({ x: m.x, y: m.y + 20, born: performance.now() });
+        popText(m.x, m.y - 30, m.lost ? `DUD! −${m.lost}` : "DUD!", "#ff6b5b");
+        sfx("dud");
+        if (m.by === state.me) {
+          shake(12); retro.glitch(200); state.flash = 0.7;
+          Object.assign(state.local, { stun: 0.9, vy: 200 });
+        }
+      }
+      renderStrip();
+      break;
+    }
+    case "star": {
+      const was = state.room.starHolder;
+      state.room.starHolder = m.holder;
+      state.room.star = m.holder ? null : [m.x, m.y];
+      if (m.holder) {
+        const p = state.players.get(m.holder);
+        if (p) { burst(p.x, p.y - 60, "#ffc94a"); popText(p.x, p.y - 110, m.holder === state.me ? "GOT THE STAR!" : "⭐", "#ff9f40"); }
+        if (m.holder === state.me) { sfx("star"); announce("⭐ You've got the star!", "Keep away from everyone", "#ffc94a", 1.3); }
+        else sfx("coin", false);
+      } else if (was) {
+        popText(m.x, m.y - 30, "⭐ the star flew off!", "#ff9f40");
+        sfx("warn");
+      }
+      break;
+    }
+    case "rush":
+      state.room.starRush = true;
+      announce("⭐ STAR RUSH!", "Double points for the holder", "#ff8fc7");
+      sfx("frenzy");
+      break;
     case "frenzy":
       state.room.frenzy = true;
       for (const n of m.added) state.coins.set(n.id, { x: n.x, y: n.y, gold: n.gold, born: performance.now() });
@@ -320,6 +408,13 @@ function onMessage(m) {
         popText(t.x, t.y - 70, m.stole ? T.stealText : T.bonkText, m.stole ? "#ff6b5b" : "#7d6bff");
       }
       sfx(m.stole ? "steal" : "bonk");
+      if (m.star !== undefined && m.star !== state.room.starHolder) {
+        state.room.starHolder = m.star;
+        const h = state.players.get(m.star);
+        if (h) { burst(h.x, h.y - 60, "#ffc94a"); popText(h.x, h.y - 110, "STAR STOLEN!", "#ff9f40"); }
+        if (m.star === state.me) { sfx("star"); announce("⭐ Stolen! It's yours", "Now run!", "#ffc94a", 1.2); }
+        else if (m.target === state.me) announce("⭐ Your star got nicked!", "Stomp them back", "#ff6b5b", 1.2);
+      }
       if (m.target === state.me) {
         // stunned and shoved away from whoever landed on you
         Object.assign(state.local, { stun: 0.9, vx: (m.dir || 1) * 520, vy: -420, ground: false });
@@ -362,9 +457,14 @@ function applyRoom(room) {
   state.room = { code: room.code, state: room.state, host: room.host, mode: room.mode, theme: room.theme || DEFAULT_THEME,
                  bomb: room.bomb, hill: room.hill, hillNext: room.hillNext, king: room.king,
                  sizzling: !!room.sizzling, frenzy: !!room.frenzy,
+                 panels: room.panels || [], callColor: room.callColor ?? null,
+                 callEndsAt: performance.now() + (room.callLeft || 0) * 1000, callLen: room.callLeft || 1,
+                 star: room.star || null, starHolder: room.starHolder || null, starRush: !!room.starRush,
                  endsAt: performance.now() + room.timeLeft * 1000 };
   state.coins.clear();
   for (const c of room.coins) state.coins.set(c.id, { x: c.x, y: c.y, gold: c.gold, born: performance.now() });
+  state.blocks.clear();
+  for (const b of room.blocks || []) state.blocks.set(b.id, { x: b.x, y: b.y, lucky: b.lucky, born: performance.now() });
   state.drops.clear();
   for (const d of room.drops || []) state.drops.set(d.id, { x: d.x, y: d.y, speed: d.speed });
   const ended = room.state === "results" && prev === "playing";
@@ -378,6 +478,7 @@ function applyRoom(room) {
   if (room.state === "playing" && prev !== "playing") {
     respawn();
     state.wave = null;
+    state.zap = null;
     for (const p of state.players.values()) p.partyGain = 0;
     announce(`${modeInfo().icon} ${modeInfo().name}`, "GO!", "#ffc94a", 1.6);
     retro.glitch(250);
@@ -539,11 +640,14 @@ function scoreLabel(p) {
     return p.out ? `out · ${p.score}` : `${"❤️".repeat(Math.max(0, p.lives ?? 3))} · ${p.score}`;
   }
   if (mode === "potato" && state.room.state === "playing" && p.out) return `💥 ${p.score}`;
+  if (mode === "color" && state.room.state === "playing" && p.out) return `⚡ out · ${p.score}`;
+  if (mode === "star" && state.room.state === "playing" && state.room.starHolder === p.id) return `⭐ ${p.score} ← has it`;
   return `${modeInfo().icon} ${p.score}${party}`;
 }
 
 const UNITS = { buttons: ["button", "buttons"], potato: ["blast survived", "blasts survived"],
-                crown: ["crown second", "crown seconds"], rain: ["point", "points"] };
+                crown: ["crown second", "crown seconds"], rain: ["point", "points"],
+                color: ["point", "points"], blocks: ["point", "points"], star: ["point", "points"] };
 
 // Host controls (game picker and bots) shown in the lobby and results cards.
 function hostControls(isHost) {
@@ -692,7 +796,8 @@ function step(dt) {
   const dir = b.stun > 0 ? 0 : (k.right ? 1 : 0) - (k.left ? 1 : 0);
   if (dir) { b.vx += dir * ACCEL * dt; b.f = dir; }
   else { const d = Math.min(Math.abs(b.vx), FRICTION * dt); b.vx -= Math.sign(b.vx) * d; }
-  const run = RUN * (state.room.bomb === state.me ? 1.15 : 1); // the bomb holder gets a boost
+  // the bomb holder gets a boost; the star holder is a bit slower (mirrors game.py)
+  const run = RUN * (state.room.bomb === state.me ? 1.15 : state.room.starHolder === state.me ? 0.9 : 1);
   // a stunned body keeps its knockback until friction eats it (mirrors bots.py)
   if (b.stun <= 0) b.vx = Math.max(-run, Math.min(run, b.vx));
 
@@ -731,6 +836,21 @@ function step(dt) {
       if (Math.abs(c.x - b.x) < PW / 2 + 14 && Math.abs(c.y - b.y) < PH / 2 + 14) {
         c.pending = performance.now();
         send({ t: "grab", id });
+      }
+    }
+  }
+  // ? blocks: headbutt them from below
+  if (playing && state.room.mode === "blocks" && b.vy < 0 && !meOut) {
+    const head = b.y - PH / 2;
+    for (const [id, c] of state.blocks) {
+      if (Math.abs(c.x - b.x) < 17 + PW / 2 - 6 && head >= c.y - 17 && head <= c.y + 17) {
+        b.vy = 60; // bonk your head
+        if (!c.pending || performance.now() - c.pending > 800) {
+          c.pending = performance.now();
+          send({ t: "bump", id });
+          sfx("bump");
+        }
+        break;
       }
     }
   }
@@ -780,6 +900,8 @@ const THEMES = {
     goldName: "golden button", goldWord: "gold", bonkText: "BONK!", stealText: "STOLEN!",
     confetti: ["#ff6b5b", "#3fb8af", "#ffc94a", "#7d6bff", "#ff8fc7"],
     weather: null,
+    panels: [["RED", "#ff6b5b"], ["BLUE", "#4aa3ff"], ["GREEN", "#5fcf6b"], ["YELLOW", "#ffc94a"]],
+    block: { fill: "#ffc94a", edge: "#c98a1a", mark: "#2b2233" },
     canvasBg: "#bfe6df",
   },
   winter: {
@@ -794,6 +916,8 @@ const THEMES = {
     goldName: "golden button", goldWord: "gold", bonkText: "BONK!", stealText: "STOLEN!",
     confetti: ["#ffffff", "#bfe3ff", "#ff6b6b", "#5fcf6b", "#ffdf3a"],
     weather: "snow",
+    panels: [["RED", "#ff6b6b"], ["BLUE", "#7fb8ff"], ["GREEN", "#5fcf6b"], ["GOLD", "#ffdf3a"]],
+    block: { fill: "#ff6b6b", edge: "#b23a3a", mark: "#ffffff", gift: true },
     canvasBg: "#2a3170",
   },
   // 16-bit "Pixel Riot": drawn by retro.js on a 3px grid (see `pixel`).
@@ -805,6 +929,7 @@ const THEMES = {
     goldName: "power gem", goldWord: "gem", bonkText: "REKT!", stealText: "YOINK!",
     confetti: [retro.NEON.pink, retro.NEON.cyan, retro.NEON.yellow, retro.NEON.lime, "#ffffff"],
     weather: "embers",
+    panels: [["PINK", retro.NEON.pink], ["CYAN", retro.NEON.cyan], ["LIME", retro.NEON.lime], ["YELLOW", retro.NEON.yellow]],
     canvasBg: "#06021a",
   },
 };
@@ -1409,6 +1534,178 @@ function drawIcicle() {
   }, "#ffffff", 1.5);
 }
 
+// ---------------------------------------------------------------- color panic
+const panelColor = (i) => { const [name, color] = T.panels[i] || ["?", "#ffffff"]; return { name, color }; };
+const INK = () => (T.pixel ? "#0b0614" : "#2b2233");
+
+// Every colour also gets a shape (● ▲ ■ ◆), so the game doesn't rely on colour alone.
+function panelShape(i, x, y, r, fill) {
+  ctx.fillStyle = fill; ctx.strokeStyle = INK(); ctx.lineWidth = 2;
+  ctx.beginPath();
+  if (i === 0) ctx.arc(x, y, r, 0, 7);
+  else if (i === 1) { ctx.moveTo(x, y - r); ctx.lineTo(x + r, y + r * 0.8); ctx.lineTo(x - r, y + r * 0.8); ctx.closePath(); }
+  else if (i === 2) ctx.rect(x - r * 0.85, y - r * 0.85, r * 1.7, r * 1.7);
+  else { ctx.moveTo(x, y - r * 1.15); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r * 1.15); ctx.lineTo(x - r, y); ctx.closePath(); }
+  ctx.fill(); ctx.stroke();
+}
+
+// Coloured slabs on every platform; the called colour glows, the rest darken as time
+// runs out, and right after the zap the wrong ones get struck by lightning.
+function drawPanels(t) {
+  const r = state.room;
+  if (r.state !== "playing" || r.mode !== "color" || !r.panels?.length) return;
+  const calling = r.callColor != null;
+  const left = calling ? Math.max(0, (r.callEndsAt - t) / 1000) : 0;
+  const late = calling ? 1 - left / Math.max(0.1, r.callLen) : 0;
+  const zapAge = state.zap ? (t - state.zap.born) / 1000 : 9;
+  const snap = (v) => (T.pixel ? Math.round(v / 3) * 3 : v);
+  state.level.platforms.forEach(([x, y, w], i) => {
+    const c = r.panels[i], { color } = panelColor(c);
+    const top = snap(y - 6);
+    ctx.save();
+    if (calling && c === r.callColor) {
+      // glowing column over the safe platforms
+      ctx.globalAlpha = 0.22 + 0.14 * Math.sin(t / 90);
+      ctx.fillStyle = color;
+      ctx.fillRect(x, top - 84, w, 84);
+      ctx.globalAlpha = 1;
+      const bob = Math.round(Math.sin(t / 120) * 4);
+      for (let sx = x + (w % 68) / 2 + 34; sx < x + w - 20; sx += 68) {
+        panelShape(c, snap(sx), snap(top - 40 + bob), 9, color);
+      }
+    }
+    ctx.fillStyle = INK(); ctx.fillRect(x - 2, top - 2, w + 4, 18);
+    ctx.fillStyle = color; ctx.fillRect(x, top, w, 14);
+    ctx.fillStyle = "rgba(0,0,0,.22)"; ctx.fillRect(x, top + 10, w, 4);
+    ctx.fillStyle = "rgba(255,255,255,.35)"; ctx.fillRect(x, top, w, 3);
+    for (let sx = x + 22; sx < x + w - 12; sx += 44) panelShape(c, snap(sx), top + 7, 4, "#ffffff");
+    if (calling && c !== r.callColor && late > 0.35) {
+      ctx.fillStyle = `rgba(0,0,0,${Math.min(0.55, (late - 0.35) * 1.2)})`;
+      ctx.fillRect(x - 2, top - 2, w + 4, 18);
+    }
+    if (zapAge < 0.7 && c !== state.zap.color) {
+      // lightning: a jagged bolt from the sky onto the wrong platforms
+      ctx.globalAlpha = 1 - zapAge / 0.7;
+      ctx.fillStyle = "rgba(255,255,255,.5)"; ctx.fillRect(x, top - 90, w, 104);
+      ctx.strokeStyle = Math.floor(t / 50) % 2 ? "#ffffff" : "#ffe14a";
+      ctx.lineWidth = T.pixel ? 6 : 4; ctx.lineJoin = T.pixel ? "miter" : "round";
+      for (let k = 0; k < Math.max(1, Math.round(w / 120)); k++) {
+        let bx = x + (k + 0.5) * (w / Math.max(1, Math.round(w / 120)));
+        ctx.beginPath(); ctx.moveTo(bx, 0);
+        for (let by = 40; by < top; by += 40) { bx += (rand(i * 31 + by + k * 7 + Math.floor(t / 60)) - 0.5) * 40; ctx.lineTo(snap(bx), snap(by)); }
+        ctx.lineTo(snap(bx), top); ctx.stroke();
+      }
+    }
+    ctx.restore();
+  });
+}
+
+// The countdown bar across the top of the screen during a call.
+function drawCallTimer(t) {
+  const r = state.room;
+  if (r.state !== "playing" || r.mode !== "color" || r.callColor == null) return;
+  const left = Math.max(0, (r.callEndsAt - t) / 1000);
+  const { name, color } = panelColor(r.callColor);
+  const k = Math.min(1, left / Math.max(0.1, r.callLen));
+  const bw = 520, x = (W - bw) / 2, y = 12;
+  ctx.save();
+  ctx.fillStyle = INK(); ctx.fillRect(x - 4, y - 4, bw + 8, 26);
+  ctx.fillStyle = T.pixel ? "#1d0744" : "#fffaf0"; ctx.fillRect(x, y, bw, 18);
+  ctx.fillStyle = left < 1 && Math.floor(t / 100) % 2 ? "#ffffff" : color;
+  ctx.fillRect(x, y, T.pixel ? Math.round(bw * k / 3) * 3 : bw * k, 18);
+  ctx.restore();
+  panelShape(r.callColor, x - 22, y + 9, 10, color);
+  panelShape(r.callColor, x + bw + 22, y + 9, 10, color);
+  say(`${name}! ${left.toFixed(1)}`, W / 2, y + 48, 22, T.pixel ? color : "#2b2233");
+  const sec = Math.ceil(left);
+  if (sec <= 3 && sec > 0 && sec !== state.lastCallBeep) { state.lastCallBeep = sec; sfx("tick", true, true); }
+  if (left <= 0) state.lastCallBeep = 0;
+}
+
+// ---------------------------------------------------------------- block party
+function drawBlocks(t) {
+  if (state.room.state !== "playing" || state.room.mode !== "blocks") return;
+  for (const b of state.blocks.values()) {
+    const pop = Math.min(1, (t - b.born) / 250);
+    const hit = b.pending && t - b.pending < 220 ? Math.sin(((t - b.pending) / 220) * Math.PI) * 10 : 0;
+    const y = b.y - hit;
+    if (T.pixel) { retro.drawQBlock(ctx, b.x, y, t, b.lucky, pop); continue; }
+    const s = 34 * pop;
+    ctx.save();
+    ctx.translate(b.x, y);
+    if (b.lucky) {
+      ctx.save();
+      ctx.globalAlpha = 0.35 + 0.2 * Math.sin(t / 150);
+      ctx.fillStyle = "#fff3b0";
+      ctx.beginPath(); ctx.arc(0, 0, 32, 0, 7); ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = "#ff9f40"; ctx.font = "14px sans-serif"; ctx.textAlign = "center";
+      for (let i = 0; i < 3; i++) { const a = t / 500 + i * 2.1; ctx.fillText("✦", Math.cos(a) * 30, Math.sin(a) * 30 + 5); }
+    }
+    const fill = b.lucky ? "#ffdf3a" : T.block.fill;
+    paperBlob(() => { ctx.beginPath(); ctx.rect(-s / 2, -s / 2, s, s); }, fill, 2.5);
+    if (pop < 1) { ctx.restore(); continue; }
+    ctx.strokeStyle = b.lucky ? "#e07a00" : T.block.edge; ctx.lineWidth = 2;
+    ctx.strokeRect(-s / 2 + 4, -s / 2 + 4, s - 8, s - 8);
+    ctx.fillStyle = b.lucky ? "#e07a00" : T.block.edge;
+    for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { ctx.beginPath(); ctx.arc(dx * 11, dy * 11, 1.8, 0, 7); ctx.fill(); }
+    if (T.block.gift && !b.lucky) { // a wrapped present: ribbon, bow, and a tag with the "?"
+      ctx.fillStyle = "#ffffff"; ctx.fillRect(-3, -s / 2, 6, s); ctx.fillRect(-s / 2, -3, s, 6);
+      ctx.beginPath(); ctx.ellipse(-6, -s / 2 - 3, 6, 4, -0.4, 0, 7); ctx.ellipse(6, -s / 2 - 3, 6, 4, 0.4, 0, 7); ctx.fill();
+      ctx.beginPath(); ctx.arc(0, 0, 9, 0, 7); ctx.fill();
+    }
+    const wob = Math.sin(t / 250 + b.x) * 2;
+    ctx.font = `bold ${T.block.gift && !b.lucky ? 15 : 22}px Trebuchet MS, sans-serif`; ctx.textAlign = "center";
+    ctx.fillStyle = T.block.gift && !b.lucky ? "#2b2233" : T.block.mark;
+    ctx.fillText(b.lucky ? "!" : "?", 0, (T.block.gift && !b.lucky ? 5 : 8) + wob * 0.5);
+    ctx.restore();
+  }
+}
+
+// ---------------------------------------------------------------- star chase
+function starShape(x, y, r, t) {
+  if (T.pixel) { retro.drawStar(ctx, x, y, t, Math.max(2, Math.round(r / 6))); return; }
+  ctx.save();
+  ctx.translate(x, y); ctx.rotate(Math.sin(t / 300) * 0.15);
+  paperBlob(() => {
+    ctx.beginPath();
+    for (let k = 0; k < 10; k++) {
+      const a = -Math.PI / 2 + (k * Math.PI) / 5, rr = k % 2 ? r * 0.45 : r;
+      ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+    }
+    ctx.closePath();
+  }, "#ffc94a", 2.5);
+  ctx.fillStyle = "#2b2233";
+  for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(s * r * 0.17, -r * 0.05, r * 0.07, r * 0.13, 0, 0, 7); ctx.fill(); }
+  ctx.restore();
+}
+
+function drawLooseStar(t) {
+  const r = state.room;
+  if (r.state !== "playing" || r.mode !== "star" || !r.star || r.starHolder) return;
+  const [x, y] = r.star, bob = Math.sin(t / 250) * 5;
+  ctx.save();
+  ctx.globalAlpha = 0.25 + 0.15 * Math.sin(t / 120);
+  ctx.fillStyle = "#fff3b0";
+  if (T.pixel) ctx.fillRect(x - 27, y - 27 + bob, 54, 54);
+  else { ctx.beginPath(); ctx.arc(x, y + bob, 32, 0, 7); ctx.fill(); }
+  ctx.restore();
+  starShape(x, y + bob, 22, t);
+}
+
+// The holder carries the star over their head and leaves a trail of sparkles.
+function drawStarHolder(t) {
+  const r = state.room;
+  if (r.state !== "playing" || r.mode !== "star" || !r.starHolder) return;
+  const p = state.players.get(r.starHolder);
+  if (!p) return;
+  if (Math.random() < 0.35) {
+    state.confetti.push({ x: p.x + (Math.random() - 0.5) * 30, y: p.y - 20, vx: (Math.random() - 0.5) * 40, vy: -60,
+                          r: 0, vr: 3, c: r.starRush ? T.confetti[Math.floor(Math.random() * T.confetti.length)] : "#ffc94a", life: 0.5 });
+  }
+  starShape(p.x, p.y - 128 + Math.sin(t / 150) * 3, r.starRush ? 20 : 17, t);
+}
+
 function burst(x, y, color, spread = 0) {
   const cols = T.confetti;
   const n = spread ? 1 : 14;
@@ -1452,6 +1749,19 @@ function hudText(left) {
     case "rain":
       if (me?.out) return `${T.dropIcon} You're out — ${alive} left`;
       return `${clock} — ${T.dropIcon} dodge the ${T.dropWord}s!`;
+    case "color": {
+      if (me?.out) return `⚡ You're zapped — ${alive} left`;
+      if (r.callColor == null) return `${clock} — 🎨 ${alive} left — wait for the call…`;
+      return `${clock} — 🎨 get on ${panelColor(r.callColor).name}!`;
+    }
+    case "blocks":
+      return `${clock} — ❓ jump into the ? blocks from below!`;
+    case "star": {
+      const x2 = r.starRush ? " (×2!)" : "";
+      if (r.starHolder === state.me) return `${clock} — ⭐ You have the star${x2}! Run!`;
+      if (r.starHolder) return `${clock} — ⭐ ${nameOf(r.starHolder)} has the star${x2} — stomp them!`;
+      return `${clock} — ⭐ grab the star!`;
+    }
     default:
       return `${clock} — ${r.frenzy ? "🔘 FRENZY! grab everything!" : "grab the buttons!"}`;
   }
@@ -1508,9 +1818,13 @@ function loop(t) {
   drawWave(t);
   drawHill(t);
   drawPlatforms(t);
+  drawPanels(t);
+  drawBlocks(t);
   drawCoins(t);
+  drawLooseStar(t);
   const sorted = [...state.players.values()].sort((a, b) => (a.id === state.me) - (b.id === state.me));
   for (const p of sorted) drawPlayer(p, t, p.id === state.me);
+  drawStarHolder(t);
   drawDrops(dt);
   drawBooms(t);
   drawWeather(t, dt);
@@ -1518,6 +1832,7 @@ function loop(t) {
   drawPops(t);
   ctx.restore();
   drawHud(t);
+  drawCallTimer(t);
   drawBanner(t);
   if (T.pixel) retro.postFX(ctx, t, W, H);
   requestAnimationFrame(loop);
