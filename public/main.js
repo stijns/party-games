@@ -1,4 +1,5 @@
-// Papercut Party client: lobby, platformer physics, cut-paper renderer, WebRTC webcams.
+// Papercut Party client: lobby, platformer physics, cut-paper renderer, WebRTC webcams,
+// plus the party-game modes (buttons, hot potato, crown hill, pencil rain) and bots.
 
 const $ = (id) => document.getElementById(id);
 const W = 960, H = 540;
@@ -8,9 +9,12 @@ const EMOTES = ["🎉", "😂", "😱", "👋"];
 const ICE = [{ urls: "stun:stun.l.google.com:19302" }];
 
 const state = {
-  ws: null, me: null, room: null, level: null,
+  ws: null, me: null, room: null, level: null, modes: {},
   players: new Map(),   // id -> {id,name,color,score,x,y,tx,ty,vx,vy,f,s,emote,video}
   coins: new Map(),     // id -> {x,y,pending}
+  drops: new Map(),     // pencil rain: id -> {x,y,speed}
+  flash: 0,             // red flash when you get hit
+  booms: [],            // hot potato explosions: {x,y,born}
   local: null,          // my physics body
   keys: { left: false, right: false, jump: false },
   stream: null, micOn: true,
@@ -83,19 +87,62 @@ function onMessage(m) {
     case "welcome":
       state.me = m.you;
       state.level = m.level;
+      state.modes = m.modes || {};
       enterRoom(m.room);
-      for (const p of m.room.players) if (p.id !== state.me) startPeer(p.id, true);
+      for (const p of m.room.players) if (p.id !== state.me && !p.bot) startPeer(p.id, true);
       break;
     case "joined":
       addPlayer(m.player);
       state.room.host = m.host;
       renderStrip();
+      renderOverlay();
       break;
     case "left":
       removePlayer(m.id);
       state.room.host = m.host;
       renderStrip();
+      renderOverlay();
       break;
+    case "notice":
+      flashNotice(m.msg);
+      break;
+    case "scores":
+      setScores(m.scores);
+      break;
+    case "bomb": {
+      state.room.bomb = m.holder;
+      const p = state.players.get(m.holder);
+      if (p && m.from) burst(p.x, p.y - 40, "#2b2233");
+      break;
+    }
+    case "boom": {
+      const p = state.players.get(m.id);
+      if (p) p.out = true;
+      state.room.bomb = null;
+      state.booms.push({ x: m.x, y: m.y, born: performance.now() });
+      for (let i = 0; i < 3; i++) burst(m.x, m.y - 30, "#ff9f40");
+      setScores(m.scores);
+      break;
+    }
+    case "hill":
+      state.room.hill = m.index;
+      break;
+    case "drop":
+      state.drops.set(m.id, { x: m.x, y: m.y, speed: m.speed });
+      break;
+    case "hit": {
+      const d = state.drops.get(m.drop);
+      state.drops.delete(m.drop);
+      const p = state.players.get(m.id);
+      if (p) {
+        Object.assign(p, { lives: m.lives, out: m.out, hitAt: performance.now() });
+        p.squash = 1;
+        burst(d ? d.x : p.x, p.y - 40, "#ffc94a");
+      }
+      if (m.id === state.me) state.flash = 1;
+      renderStrip();
+      break;
+    }
     case "pos": {
       const p = state.players.get(m.id);
       if (p) Object.assign(p, { tx: m.x, ty: m.y, vx: m.vx, vy: m.vy, f: m.f, s: m.s });
@@ -150,19 +197,42 @@ function enterRoom(room) {
 }
 
 function applyRoom(room) {
-  const wasPlaying = state.room?.state === "playing";
-  state.room = { code: room.code, state: room.state, host: room.host,
+  const prev = state.room?.state;
+  state.room = { code: room.code, state: room.state, host: room.host, mode: room.mode,
+                 bomb: room.bomb, hill: room.hill,
                  endsAt: performance.now() + room.timeLeft * 1000 };
   state.coins.clear();
   for (const c of room.coins) state.coins.set(c.id, { x: c.x, y: c.y, born: performance.now() });
+  state.drops.clear();
+  for (const d of room.drops || []) state.drops.set(d.id, { x: d.x, y: d.y, speed: d.speed });
   for (const p of room.players) {
     const known = state.players.get(p.id);
-    if (known) known.score = p.score; else addPlayer(p);
+    if (known) Object.assign(known, { score: p.score, out: p.out, lives: p.lives });
+    else addPlayer(p);
   }
-  if (room.state === "playing" && !wasPlaying) respawn();
+  if (room.state === "playing" && prev !== "playing") respawn();
   renderStrip();
   renderOverlay();
+  if (room.state === "results" && prev === "playing") {
+    for (let i = 0; i < 80; i++) burst(W / 2, H / 3, null, 1);
+  }
 }
+
+function setScores(scores) {
+  for (const [id, s] of Object.entries(scores)) {
+    const p = state.players.get(id);
+    if (p) p.score = s;
+  }
+  renderStrip();
+}
+
+let noticeTimer = 0;
+function flashNotice(text) {
+  setStatus(text);
+  noticeTimer = performance.now() + 2500;
+}
+
+const modeInfo = () => state.modes[state.room?.mode] || { name: "Button Snatch", icon: "🔘" };
 
 function addPlayer(p) {
   if (state.players.has(p.id)) return;
@@ -259,15 +329,66 @@ function renderStrip() {
     el.style.setProperty("--c", p.color);
     el.classList.toggle("me", id === state.me);
     el.classList.toggle("host", id === state.room.host);
+    el.classList.toggle("bot", !!p.bot);
+    el.classList.toggle("out", !!p.out && state.room.state === "playing");
     el.querySelector(".name").textContent = p.name + (id === state.me ? " (you)" : "");
-    el.querySelector(".score").textContent = `● ${p.score}`;
+    el.querySelector(".score").textContent = scoreLabel(p);
     const frame = el.querySelector(".frame");
     if (p.video && frame.firstChild !== p.video) { frame.textContent = ""; frame.append(p.video); }
-    else if (!p.video && !frame.textContent) frame.textContent = p.name[0].toUpperCase();
+    else if (!p.video && !frame.textContent) frame.textContent = p.bot ? "🤖" : p.name[0].toUpperCase();
   });
   const isHost = state.room.host === state.me;
   $("start-btn").classList.toggle("hidden", !isHost || state.room.state === "playing");
   $("start-btn").textContent = state.room.state === "results" ? "Play again" : "Start round";
+}
+
+function scoreLabel(p) {
+  const mode = state.room.mode;
+  if (mode === "rain" && state.room.state === "playing") {
+    return p.out ? `out · ${p.score}` : `${"❤️".repeat(Math.max(0, p.lives ?? 3))} · ${p.score}`;
+  }
+  if (mode === "potato" && state.room.state === "playing" && p.out) return `💥 ${p.score}`;
+  return `${modeInfo().icon} ${p.score}`;
+}
+
+const UNITS = { buttons: ["button", "buttons"], potato: ["blast survived", "blasts survived"],
+                crown: ["crown second", "crown seconds"], rain: ["point", "points"] };
+
+// Host controls (game picker and bots) shown in the lobby and results cards.
+function hostControls(isHost) {
+  const box = document.createElement("div");
+  box.className = "setup";
+  const modes = Object.entries(state.modes);
+  const bots = [...state.players.values()].filter((p) => p.bot).length;
+  const full = state.players.size >= 8;
+  if (isHost) {
+    box.innerHTML = `<div class="modes" role="radiogroup" aria-label="Party game"></div>
+      <p class="blurb"></p>
+      <div class="bots"><span>Bots: <b>${bots}</b></span>
+        <button class="btn small alt" data-act="addbot" type="button" ${full ? "disabled" : ""}>+ Add bot</button>
+        <button class="btn small ghost" data-act="kickbot" type="button" ${bots ? "" : "disabled"}>− Remove bot</button></div>`;
+    const row = box.querySelector(".modes");
+    for (const [key, m] of modes) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "mode" + (key === state.room.mode ? " on" : "");
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", key === state.room.mode);
+      b.innerHTML = `<span class="icon"></span><span class="label"></span>`;
+      b.querySelector(".icon").textContent = m.icon;
+      b.querySelector(".label").textContent = m.name;
+      b.onclick = () => send({ t: "mode", mode: key });
+      row.append(b);
+    }
+    box.querySelector('[data-act="addbot"]').onclick = () => send({ t: "addbot" });
+    box.querySelector('[data-act="kickbot"]').onclick = () => send({ t: "kickbot" });
+  } else {
+    box.innerHTML = `<p class="picked"><span class="icon"></span> <b></b></p><p class="blurb"></p>`;
+    box.querySelector(".icon").textContent = modeInfo().icon;
+    box.querySelector("b").textContent = modeInfo().name;
+  }
+  box.querySelector(".blurb").textContent = modeInfo().blurb || "";
+  return box;
 }
 
 function renderOverlay() {
@@ -280,22 +401,22 @@ function renderOverlay() {
   if (st === "lobby") {
     ov.innerHTML = `<div class="card"><h2>Room ${state.room.code}</h2>
       <p>Share the code or this link with friends:<br><b class="link"></b></p>
-      <p>${isHost ? "Hit <b>Start round</b> when everyone's in." : "Waiting for the host to start…"}</p>
-      <p>Warm up! Run around while you wait.</p></div>`;
+      <p>${isHost ? "Pick a game, add bots if you like, then hit <b>Start round</b>." : "Waiting for the host to start…"}</p></div>`;
     ov.querySelector(".link").textContent = link;
   } else {
     const ranked = [...state.players.values()].sort((a, b) => b.score - a.score);
     ov.innerHTML = `<div class="card"><h2>🏆 ${escapeHtml(ranked[0]?.name || "")} wins!</h2><ol></ol>
-      <p>${isHost ? "Press <b>Play again</b> for another round." : "Waiting for the host…"}</p></div>`;
+      <p>${isHost ? "Pick the next game and press <b>Play again</b>." : "Waiting for the host…"}</p></div>`;
     const ol = ov.querySelector("ol");
+    const [one, many] = UNITS[state.room.mode] || ["point", "points"];
     for (const p of ranked) {
       const li = document.createElement("li");
-      li.textContent = `${p.name} — ${p.score} button${p.score === 1 ? "" : "s"}`;
+      li.textContent = `${p.name}${p.bot ? " 🤖" : ""} — ${p.score} ${p.score === 1 ? one : many}`;
       ol.append(li);
     }
-    for (let i = 0; i < 80; i++) burst(W / 2, H / 3, null, 1);
   }
-  // Clicks should pass to the canvas region only when playing; keep overlay passive.
+  ov.querySelector(".card").append(hostControls(isHost));
+  // The overlay itself lets clicks through; only its card (with the host controls) takes them.
   ov.style.pointerEvents = "none";
 }
 
@@ -308,6 +429,7 @@ const KEYMAP = { ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "ri
                  ArrowUp: "jump", KeyW: "jump", Space: "jump" };
 addEventListener("keydown", (e) => {
   if (!state.me || e.target.tagName === "INPUT") return;
+  if (e.target.tagName === "BUTTON" && (e.code === "Space" || e.code === "Enter")) e.target.blur();
   const k = KEYMAP[e.code];
   if (k) {
     e.preventDefault();
@@ -341,7 +463,8 @@ function step(dt) {
   const dir = b.stun > 0 ? 0 : (k.right ? 1 : 0) - (k.left ? 1 : 0);
   if (dir) { b.vx += dir * ACCEL * dt; b.f = dir; }
   else { const d = Math.min(Math.abs(b.vx), FRICTION * dt); b.vx -= Math.sign(b.vx) * d; }
-  b.vx = Math.max(-RUN, Math.min(RUN, b.vx));
+  const run = RUN * (state.room.bomb === state.me ? 1.15 : 1); // the bomb holder gets a boost
+  b.vx = Math.max(-run, Math.min(run, b.vx));
 
   b.jumpBuf = Math.max(0, b.jumpBuf - dt);
   b.coyote = b.ground ? 0.1 : Math.max(0, b.coyote - dt);
@@ -369,8 +492,9 @@ function step(dt) {
   if (b.y > H + 120) respawn();
 
   const playing = state.room.state === "playing";
+  const meOut = !!state.players.get(state.me)?.out;
   // buttons
-  if (playing) {
+  if (playing && state.room.mode === "buttons") {
     for (const [id, c] of state.coins) {
       if (c.pending && performance.now() - c.pending < 800) continue;
       if (Math.abs(c.x - b.x) < PW / 2 + 14 && Math.abs(c.y - b.y) < PH / 2 + 14) {
@@ -380,9 +504,9 @@ function step(dt) {
     }
   }
   // stomps: falling onto someone's head
-  if (b.vy > 0) {
+  if (b.vy > 0 && !meOut) {
     for (const [id, p] of state.players) {
-      if (id === state.me) continue;
+      if (id === state.me || p.out) continue;
       const feet = b.y + PH / 2, head = p.y - PH / 2;
       if (Math.abs(p.x - b.x) < PW * 0.8 && feet > head - 4 && feet < head + 18) {
         b.vy = -JUMP_V * 0.7;
@@ -544,7 +668,13 @@ function drawPlayer(p, t, isMe) {
   const sy = 1 - squash * 0.35 + (air ? Math.min(0.12, Math.abs(p.vy || 0) / 4000) : 0);
   const sx = 1 + squash * 0.3;
   p.squash = Math.max(0, squash - 0.06);
+  const playing = state.room.state === "playing";
+  const ghost = playing && p.out;
+  const blinking = playing && p.hitAt && performance.now() - p.hitAt < 1500 && Math.floor(t / 90) % 2;
 
+  ctx.save();
+  if (ghost) ctx.globalAlpha = 0.35;
+  else if (blinking) ctx.globalAlpha = 0.45;
   ctx.save();
   ctx.translate(p.x, p.y + PH / 2);
   ctx.scale(sx, sy);
@@ -582,6 +712,16 @@ function drawPlayer(p, t, isMe) {
     if (isMe) ctx.scale(-1, 1);
     ctx.drawImage(v, (v.videoWidth - s) / 2, (v.videoHeight - s) / 2, s, s, -hr, -hr, hr * 2, hr * 2);
     ctx.restore();
+  } else if (p.bot) {
+    // robot face: grey card with a visor and LED eyes
+    ctx.fillStyle = "#c9c4d6"; ctx.fillRect(-hr, hy - hr, hr * 2, hr * 2);
+    ctx.fillStyle = "#2b2233"; ctx.fillRect(-15, hy - 9, 30, 13);
+    const look = p.f * 3, glow = p.s === "stun" ? "#ff6b5b" : "#5fffb0";
+    ctx.fillStyle = glow;
+    for (const s of [-1, 1]) ctx.fillRect(s * 6 + look - 3, hy - 5, 6, 5);
+    ctx.strokeStyle = "#2b2233"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(-7, hy + 11); ctx.lineTo(7, hy + 11); ctx.stroke();
+    for (let i = -4; i <= 4; i += 4) { ctx.beginPath(); ctx.moveTo(i, hy + 8); ctx.lineTo(i, hy + 14); ctx.stroke(); }
   } else {
     // doodle face
     ctx.fillStyle = "#fffaf0"; ctx.fillRect(-hr, hy - hr, hr * 2, hr * 2);
@@ -601,6 +741,12 @@ function drawPlayer(p, t, isMe) {
   }, "#fffaf0", 1.5);
   ctx.fillStyle = p.color;
   ctx.beginPath(); ctx.arc(4, hy - hr - 18, 4, 0, 7); ctx.fill();
+  if (p.bot) { // little antenna on the hat
+    ctx.strokeStyle = "#2b2233"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(4, hy - hr - 22); ctx.lineTo(4, hy - hr - 30); ctx.stroke();
+    ctx.fillStyle = Math.sin(t / 200 + p.x) > 0 ? "#ff6b5b" : "#ffc94a";
+    ctx.beginPath(); ctx.arc(4, hy - hr - 31, 2.5, 0, 7); ctx.fill();
+  }
   ctx.restore();
 
   // stun stars
@@ -614,7 +760,7 @@ function drawPlayer(p, t, isMe) {
   // name tag
   ctx.font = "bold 13px Trebuchet MS, sans-serif";
   ctx.textAlign = "center";
-  const label = isMe ? "you" : p.name;
+  const label = (isMe ? "you" : p.name) + (ghost ? " 👻" : "");
   const tw = ctx.measureText(label).width + 12;
   const ly = p.y - 96;
   ctx.fillStyle = "#2b2233"; ctx.fillRect(p.x - tw / 2 + 2, ly - 11, tw, 18);
@@ -625,6 +771,102 @@ function drawPlayer(p, t, isMe) {
     const k = 1 - (p.emote.until - performance.now()) / 1800;
     ctx.font = "30px sans-serif";
     ctx.fillText(p.emote.e, p.x + 30, p.y - 90 - k * 20);
+  }
+  ctx.restore();
+  if (playing && state.room.bomb === p.id) drawBomb(p.x + p.f * 24, p.y - 6, t);
+}
+
+// Hot Potato: a cut-paper bomb with a sputtering fuse.
+function drawBomb(x, y, t) {
+  const wob = Math.sin(t / 70) * 0.12;
+  ctx.save();
+  ctx.translate(x, y); ctx.rotate(wob);
+  paperBlob(() => { ctx.beginPath(); ctx.arc(0, 0, 13, 0, 7); }, "#2b2233", 2.5);
+  ctx.fillStyle = "rgba(255,250,240,.35)";
+  ctx.beginPath(); ctx.arc(-4, -4, 4, 0, 7); ctx.fill();
+  ctx.fillStyle = "#7b6f86"; ctx.fillRect(-4, -17, 8, 5);
+  ctx.strokeStyle = "#c7965f"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(0, -17); ctx.quadraticCurveTo(6, -26, 2, -30); ctx.stroke();
+  for (let i = 0; i < 5; i++) {
+    const a = t / 40 + i * 1.3, r = 3 + (Math.sin(t / 30 + i) + 1) * 3;
+    ctx.fillStyle = i % 2 ? "#ffc94a" : "#ff6b5b";
+    ctx.fillRect(2 + Math.cos(a) * r - 1.5, -30 + Math.sin(a) * r - 1.5, 3, 3);
+  }
+  ctx.restore();
+}
+
+function drawBooms(t) {
+  state.booms = state.booms.filter((b) => t - b.born < 700);
+  for (const b of state.booms) {
+    const k = (t - b.born) / 700;
+    ctx.save();
+    ctx.globalAlpha = 1 - k;
+    ctx.translate(b.x, b.y - 20);
+    paperBlob(() => {
+      ctx.beginPath();
+      for (let i = 0; i <= 16; i++) {
+        const a = (i / 16) * Math.PI * 2, r = (i % 2 ? 40 : 75) * (0.4 + k);
+        ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      ctx.closePath();
+    }, "#ff9f40");
+    ctx.font = "bold 30px Trebuchet MS, sans-serif"; ctx.textAlign = "center";
+    ctx.fillStyle = "#2b2233"; ctx.fillText("BOOM!", 0, 10);
+    ctx.restore();
+  }
+}
+
+// Crown Hill: the scoring platform gets a gold paper stripe and a floating crown.
+function drawHill(t) {
+  const i = state.room.hill;
+  if (state.room.state !== "playing" || i == null) return;
+  const [x, y, w] = state.level.platforms[i];
+  ctx.save();
+  ctx.globalAlpha = 0.35 + 0.15 * Math.sin(t / 250);
+  ctx.fillStyle = "#ffc94a";
+  ctx.fillRect(x - 4, y - 70, w + 8, 66);
+  ctx.restore();
+  ctx.save();
+  ctx.setLineDash([8, 6]); ctx.lineDashOffset = -t / 40;
+  ctx.strokeStyle = "#ff9f40"; ctx.lineWidth = 3;
+  ctx.strokeRect(x - 4, y - 70, w + 8, 66);
+  ctx.restore();
+  const cx = x + w / 2, cy = y - 92 + Math.sin(t / 300) * 5;
+  ctx.save();
+  ctx.translate(cx, cy);
+  paperBlob(() => {
+    ctx.beginPath();
+    ctx.moveTo(-20, 10); ctx.lineTo(-22, -10); ctx.lineTo(-10, 0); ctx.lineTo(0, -16);
+    ctx.lineTo(10, 0); ctx.lineTo(22, -10); ctx.lineTo(20, 10); ctx.closePath();
+  }, "#ffc94a");
+  ctx.fillStyle = "#ff6b5b";
+  for (const dx of [-10, 0, 10]) { ctx.beginPath(); ctx.arc(dx, 5, 2.5, 0, 7); ctx.fill(); }
+  ctx.restore();
+}
+
+// Pencil Rain: pencils falling point-first. d.y is the tip.
+function drawDrops(dt) {
+  for (const [id, d] of state.drops) {
+    d.y += d.speed * dt;
+    if (d.y > H + 80) { state.drops.delete(id); continue; }
+    if (d.y < 60) { // warning marker at the top edge
+      ctx.fillStyle = "#ff6b5b";
+      ctx.beginPath(); ctx.moveTo(d.x - 7, 2); ctx.lineTo(d.x + 7, 2); ctx.lineTo(d.x, 14); ctx.closePath(); ctx.fill();
+    }
+    ctx.save();
+    ctx.translate(d.x, d.y);
+    paperBlob(() => {
+      ctx.beginPath();
+      ctx.moveTo(0, 0); ctx.lineTo(-7, -16); ctx.lineTo(-7, -70); ctx.lineTo(7, -70); ctx.lineTo(7, -16); ctx.closePath();
+    }, "#ffc94a", 2);
+    ctx.fillStyle = "#f3d3a4";
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-7, -16); ctx.lineTo(7, -16); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#2b2233";
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-3, -6); ctx.lineTo(3, -6); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#e0a800"; ctx.fillRect(-1.5, -64, 3, 46);
+    ctx.fillStyle = "#b9b4c4"; ctx.fillRect(-7, -78, 14, 8);
+    ctx.fillStyle = "#ff8fc7"; ctx.fillRect(-7, -88, 14, 10);
+    ctx.restore();
   }
 }
 
@@ -651,10 +893,33 @@ function drawConfetti(dt) {
   }
 }
 
+function hudText(left) {
+  const r = state.room, me = state.players.get(state.me);
+  const clock = `⏱ ${Math.ceil(left)}s`;
+  const alive = [...state.players.values()].filter((p) => !p.out).length;
+  switch (r.mode) {
+    case "potato":
+      if (me?.out) return `💥 You're out — ${alive} left`;
+      return r.bomb === state.me ? "💣 You have the bomb! Pass it on!" : `💣 Avoid the bomb! — ${alive} left`;
+    case "crown":
+      return `${clock} — 👑 stand on the crown platform!`;
+    case "rain":
+      if (me?.out) return `✏️ You're out — ${alive} left`;
+      return `${clock} — ✏️ dodge the pencils!`;
+    default:
+      return `${clock} — grab the buttons!`;
+  }
+}
+
 function drawHud(t) {
   if (state.room.state !== "playing") return;
   const left = Math.max(0, (state.room.endsAt - t) / 1000);
-  setStatus(left > 0 ? `⏱ ${Math.ceil(left)}s — grab the buttons!` : "Time!");
+  if (t > noticeTimer) setStatus(left > 0 ? hudText(left) : "Time!");
+  if (state.flash > 0) {
+    ctx.fillStyle = `rgba(255,107,91,${state.flash * 0.35})`;
+    ctx.fillRect(0, 0, W, H);
+    state.flash = Math.max(0, state.flash - 0.04);
+  }
   if (left < 10 && left > 0) {
     ctx.save();
     ctx.font = "bold 90px Trebuchet MS, sans-serif"; ctx.textAlign = "center";
@@ -676,12 +941,17 @@ function loop(t) {
     p.x += ((p.tx ?? p.x) - p.x) * k;
     p.y += ((p.ty ?? p.y) - p.y) * k;
   }
-  if (state.room.state !== "playing") setStatus(state.room.state === "results" ? "Round over!" : "Lobby — warm up!");
+  if (state.room.state !== "playing" && t > noticeTimer) {
+    setStatus(state.room.state === "results" ? "Round over!" : `Lobby — next up: ${modeInfo().name}`);
+  }
   drawBackground(t);
+  drawHill(t);
   drawPlatforms();
   drawCoins(t);
   const sorted = [...state.players.values()].sort((a, b) => (a.id === state.me) - (b.id === state.me));
   for (const p of sorted) drawPlayer(p, t, p.id === state.me);
+  drawDrops(dt);
+  drawBooms(t);
   drawConfetti(dt);
   drawHud(t);
   requestAnimationFrame(loop);

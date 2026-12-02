@@ -1,6 +1,8 @@
+import asyncio
+
 import pytest
 
-from server import make_app
+from server import ROOMS, make_app
 
 
 @pytest.fixture
@@ -62,3 +64,68 @@ async def test_join_unknown_room(client):
     msg = await ws.receive_json()
     assert msg["t"] == "error"
     await ws.close()
+
+
+async def next_of(ws, kind):
+    while True:
+        msg = await ws.receive_json(timeout=3)
+        if msg["t"] == kind:
+            return msg
+
+
+async def test_host_picks_mode_and_adds_bots(client):
+    a = await client.ws_connect("/ws")
+    await a.send_json({"t": "create", "name": "Ann"})
+    welcome = await a.receive_json()
+    assert set(welcome["modes"]) == {"buttons", "potato", "crown", "rain"}
+    assert welcome["room"]["mode"] == "buttons"
+
+    await a.send_json({"t": "mode", "mode": "potato"})
+    st = await next_of(a, "state")
+    assert st["room"]["mode"] == "potato"
+
+    await a.send_json({"t": "addbot"})
+    joined = await next_of(a, "joined")
+    bot = joined["player"]
+    assert bot["bot"] is True
+    # the server moves bots and relays their positions like a player's
+    pos = await next_of(a, "pos")
+    assert pos["id"] == bot["id"]
+
+    await a.send_json({"t": "start"})
+    st = await next_of(a, "state")
+    assert st["room"]["state"] == "playing" and st["room"]["bomb"]
+
+    await a.send_json({"t": "kickbot"})  # not during a round
+    await a.close()
+
+
+async def test_guests_cannot_add_bots_and_bots_dont_keep_rooms(client):
+    a = await client.ws_connect("/ws")
+    await a.send_json({"t": "create", "name": "Ann"})
+    code = (await a.receive_json())["room"]["code"]
+    b = await client.ws_connect("/ws")
+    await b.send_json({"t": "join", "room": code, "name": "Bob"})
+    await b.receive_json()
+    await b.send_json({"t": "addbot"})
+    await b.send_json({"t": "mode", "mode": "rain"})
+    await a.send_json({"t": "addbot"})
+    joined = await next_of(a, "joined")  # Bob's join comes first
+    joined = await next_of(a, "joined")
+    assert joined["player"]["bot"]
+    room = client.server.app[ROOMS][code]
+    assert len(room.bots) == 1 and room.mode == "buttons"
+
+    await a.send_json({"t": "kickbot"})
+    left = await next_of(a, "left")
+    assert left["id"] == joined["player"]["id"]
+
+    await a.send_json({"t": "addbot"})
+    await next_of(a, "joined")
+    await a.close()
+    await b.close()
+    for _ in range(50):
+        if code not in client.server.app[ROOMS]:
+            break
+        await asyncio.sleep(0.02)
+    assert code not in client.server.app[ROOMS]

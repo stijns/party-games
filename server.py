@@ -11,10 +11,12 @@ from pathlib import Path
 
 from aiohttp import WSMsgType, web
 
-from game import LEVEL, Room, new_room_code
+from game import LEVEL, MODES, Room, new_room_code
 
 PUBLIC = Path(__file__).parent / "public"
 log = logging.getLogger("papercut")
+
+TICK = 0.05  # seconds between server ticks (bots, game-mode rules, clock)
 
 ROOMS = web.AppKey("rooms", dict)
 SOCKETS = web.AppKey("sockets", dict)  # room code -> {player id: ws}
@@ -73,7 +75,7 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
                 room, pid = rooms[code], player.id
                 app[SOCKETS].setdefault(code, {})[pid] = ws
                 await send(ws, {"t": "welcome", "you": pid, "level": LEVEL,
-                                "room": room.snapshot()})
+                                "modes": MODES, "room": room.snapshot()})
                 await broadcast(app, code, {"t": "joined", "player": player.public(),
                                             "host": room.host}, exclude=pid)
                 continue
@@ -102,6 +104,24 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
                 if pid == room.host and room.state != "playing":
                     room.start_round()
                     await broadcast(app, room.code, {"t": "state", "room": room.snapshot()})
+            elif kind == "mode":
+                if pid == room.host and room.set_mode(str(msg.get("mode"))):
+                    await broadcast(app, room.code, {"t": "state", "room": room.snapshot()})
+            elif kind == "addbot":
+                if pid == room.host and room.state != "playing":
+                    try:
+                        bot = room.add_bot()
+                    except ValueError as exc:
+                        await send(ws, {"t": "notice", "msg": str(exc)})
+                        continue
+                    await broadcast(app, room.code, {"t": "joined", "player": bot.public(),
+                                                     "host": room.host})
+            elif kind == "kickbot":
+                if pid == room.host and room.state != "playing":
+                    gone = room.remove_bot(msg.get("id") and str(msg["id"]))
+                    if gone:
+                        await broadcast(app, room.code, {"t": "left", "id": gone,
+                                                         "host": room.host})
             elif kind == "emote":
                 await broadcast(app, room.code, {"t": "emote", "id": pid,
                                                  "e": str(msg.get("e", ""))[:4]})
@@ -115,7 +135,7 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
             room.remove_player(pid)
             socks = app[SOCKETS].get(room.code, {})
             socks.pop(pid, None)
-            if not room.players:
+            if not room.humans():  # bots don't keep a room alive
                 app[ROOMS].pop(room.code, None)
                 app[SOCKETS].pop(room.code, None)
             else:
@@ -124,17 +144,22 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
     return ws
 
 
-async def round_clock(app: web.Application) -> None:
+async def game_loop(app: web.Application) -> None:
     while True:
-        await asyncio.sleep(0.25)
+        await asyncio.sleep(TICK)
         now = time.monotonic()
         for room in list(app[ROOMS].values()):
-            if room.tick(now):
-                await broadcast(app, room.code, {"t": "state", "room": room.snapshot(now)})
+            try:
+                events = room.update(now)
+            except Exception:  # one broken room shouldn't stop the others
+                log.exception("room %s update failed", room.code)
+                continue
+            for msg in events:
+                await broadcast(app, room.code, msg)
 
 
 async def start_clock(app: web.Application):
-    task = asyncio.create_task(round_clock(app))
+    task = asyncio.create_task(game_loop(app))
     yield
     task.cancel()
 

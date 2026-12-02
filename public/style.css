@@ -120,6 +120,29 @@ canvas {
 .overlay h2 { margin: 0; font-size: 2rem; }
 .overlay ol { font-size: 1.2rem; margin: 0; padding-left: 1.4em; }
 
+/* game picker + bot controls inside the lobby / results card */
+.overlay { overflow: auto; }
+.overlay .card { pointer-events: auto; gap: 10px; max-width: min(640px, 94%); padding: 16px 20px; }
+.overlay .card p { margin: 0; text-align: center; }
+.setup { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; }
+.modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; width: 100%; }
+.mode {
+  font: inherit; font-weight: bold; cursor: pointer; color: var(--ink);
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 8px 6px; background: var(--paper); border: 3px solid var(--ink); border-radius: 6px;
+  box-shadow: 3px 3px 0 var(--ink); transition: transform .08s;
+}
+.mode .icon { font-size: 1.6rem; }
+.mode:hover { transform: rotate(-1.5deg) translateY(-1px); }
+.mode.on { background: var(--mustard); transform: rotate(-1deg); box-shadow: 4px 4px 0 var(--coral); }
+.blurb { font-size: .98rem; opacity: .85; min-height: 1.3em; }
+.picked { font-size: 1.2rem; }
+.bots { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center; }
+.btn:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+.polaroid.bot .frame { background: #c9c4d6; }
+.polaroid.bot .name::before { content: "🤖 "; }
+.polaroid.out { opacity: .5; filter: grayscale(.8); }
+
 .strip { display: flex; gap: 18px; flex-wrap: wrap; justify-content: center; margin-top: 22px; }
 .polaroid {
   background: var(--paper); border: 3px solid var(--ink); padding: 8px 8px 4px;
