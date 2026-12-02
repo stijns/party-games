@@ -1,6 +1,8 @@
 // Papercut Party client: lobby, platformer physics, cut-paper renderer, WebRTC webcams,
 // plus the party-game modes (buttons, hot potato, crown hill, pencil rain) and bots.
 
+import * as retro from "./retro.js";
+
 const $ = (id) => document.getElementById(id);
 const W = 960, H = 540;
 const PW = 38, PH = 50; // player hitbox
@@ -131,7 +133,7 @@ $("cam-btn").onclick = async () => {
   }
 };
 
-$("create-btn").onclick = () => connect({ t: "create", theme: localStorage.getItem("pp-theme") || "paper" });
+$("create-btn").onclick = () => connect({ t: "create", theme: localStorage.getItem("pp-art") || DEFAULT_THEME });
 $("join-btn").onclick = () => {
   const room = $("code").value.trim().toUpperCase();
   if (room.length !== 4) { $("lobby-error").textContent = "Room codes are 4 letters."; return; }
@@ -219,6 +221,7 @@ function onMessage(m) {
       for (let i = 0; i < 3; i++) burst(m.x, m.y - 30, "#ff9f40");
       setScores(m.scores);
       shake(m.id === state.me ? 22 : 12);
+      retro.glitch(m.id === state.me ? 400 : 180);
       sfx("boom");
       const left = [...state.players.values()].filter((q) => !q.out).length;
       announce(m.id === state.me ? "💥 KABOOM! You're out" : `💥 ${nameOf(m.id)} went boom!`,
@@ -251,7 +254,7 @@ function onMessage(m) {
       break;
     case "wave":
       state.wave = { gap: m.gap, width: m.width, until: performance.now() + 3200 };
-      announce(`✏️ ${T.dropWord.toUpperCase()} WAVE!`, "Run to the gap!", "#7d6bff", 1.6);
+      announce(`${T.dropIcon} ${T.dropWord.toUpperCase()} WAVE!`, "Run to the gap!", "#7d6bff", 1.6);
       sfx("wave");
       break;
     case "hit": {
@@ -263,11 +266,12 @@ function onMessage(m) {
         p.squash = 1;
         burst(d ? d.x : p.x, p.y - 40, "#ffc94a");
         popText(p.x, p.y - 90, m.out ? "OUT!" : "−1 ❤️", "#ff6b5b");
-        if (m.out && m.id !== state.me) announce(`✏️ ${p.name} is out!`, "", "#ffc94a", 1.2);
+        if (m.out && m.id !== state.me) announce(`${T.dropIcon} ${p.name} is out!`, "", "#ffc94a", 1.2);
       }
       if (m.id === state.me) {
         state.flash = 1;
         shake(14);
+        retro.glitch(220);
         if (m.out) announce(T.outText, "Watch the others as a ghost", "#ff6b5b");
       }
       sfx("hit");
@@ -294,12 +298,12 @@ function onMessage(m) {
         popText(c.x, c.y - 20, c.gold ? "+3 ✨" : "+1", c.gold ? "#ff9f40" : p?.color);
         if (c.gold) {
           sfx("gold");
-          if (m.by !== state.me) popText(c.x, c.y - 44, `${p?.name || "?"} got the gold!`, "#2b2233");
+          if (m.by !== state.me) popText(c.x, c.y - 44, `${p?.name || "?"} got the ${T.goldWord}!`, "#2b2233");
         } else sfx("coin", m.by === state.me);
       }
       state.coins.delete(m.taken);
       for (const n of m.added) state.coins.set(n.id, { x: n.x, y: n.y, gold: n.gold, born: performance.now() });
-      if (m.added.some((n) => n.gold)) popText(W / 2, 40, "✨ A golden button appeared! ✨", "#ff9f40");
+      if (m.added.some((n) => n.gold)) popText(W / 2, 40, `✨ A ${T.goldName} appeared! ✨`, "#ff9f40");
       if (p && m.score != null) p.score = m.score;
       renderStrip();
       break;
@@ -313,13 +317,14 @@ function onMessage(m) {
       if (t) {
         t.squash = 1;
         burst(t.x, t.y - 20, "#ffffff");
-        popText(t.x, t.y - 70, m.stole ? "STOLEN!" : "BONK!", m.stole ? "#ff6b5b" : "#7d6bff");
+        popText(t.x, t.y - 70, m.stole ? T.stealText : T.bonkText, m.stole ? "#ff6b5b" : "#7d6bff");
       }
       sfx(m.stole ? "steal" : "bonk");
       if (m.target === state.me) {
         // stunned and shoved away from whoever landed on you
         Object.assign(state.local, { stun: 0.9, vx: (m.dir || 1) * 520, vy: -420, ground: false });
         shake(9);
+        retro.glitch(120);
       } else if (m.by === state.me) shake(4);
       renderStrip();
       break;
@@ -353,8 +358,8 @@ function enterRoom(room) {
 
 function applyRoom(room) {
   const prev = state.room?.state;
-  setTheme(room.theme || "paper");
-  state.room = { code: room.code, state: room.state, host: room.host, mode: room.mode, theme: room.theme || "paper",
+  setTheme(room.theme || DEFAULT_THEME);
+  state.room = { code: room.code, state: room.state, host: room.host, mode: room.mode, theme: room.theme || DEFAULT_THEME,
                  bomb: room.bomb, hill: room.hill, hillNext: room.hillNext, king: room.king,
                  sizzling: !!room.sizzling, frenzy: !!room.frenzy,
                  endsAt: performance.now() + room.timeLeft * 1000 };
@@ -375,6 +380,7 @@ function applyRoom(room) {
     state.wave = null;
     for (const p of state.players.values()) p.partyGain = 0;
     announce(`${modeInfo().icon} ${modeInfo().name}`, "GO!", "#ffc94a", 1.6);
+    retro.glitch(250);
     sfx("go");
   }
   renderStrip();
@@ -575,7 +581,10 @@ function hostControls(isHost) {
       b.setAttribute("aria-checked", key === state.room.theme);
       b.title = th.blurb || "";
       b.textContent = `${th.icon} ${th.name}`;
-      b.onclick = () => send({ t: "theme", theme: key });
+      b.onclick = () => {
+        localStorage.setItem("pp-art", key); // your pick for the next room you make
+        send({ t: "theme", theme: key });
+      };
       themes.append(b);
     }
     box.querySelector('[data-act="addbot"]').onclick = () => send({ t: "addbot" });
@@ -767,7 +776,8 @@ const THEMES = {
     plat: { big: "#c7965f", small: "#d9a86c", ribs: "rgba(255,255,255,.18)",
             tops: ["#5fcf6b", "#3fb8af", "#ff8fc7"], stitch: "rgba(255,250,240,.85)" },
     coin: { fill: "#ffc94a", ring: "#c98a1a", gold: "#ffdf3a", goldRing: "#e07a00", holes: "#2b2233" },
-    drop: "pencil", dropWord: "pencil", outText: "✏️ Pencilled out!",
+    drop: "pencil", dropWord: "pencil", dropIcon: "✏️", outText: "✏️ Pencilled out!",
+    goldName: "golden button", goldWord: "gold", bonkText: "BONK!", stealText: "STOLEN!",
     confetti: ["#ff6b5b", "#3fb8af", "#ffc94a", "#7d6bff", "#ff8fc7"],
     weather: null,
     canvasBg: "#bfe6df",
@@ -780,21 +790,33 @@ const THEMES = {
     plat: { big: "#9a5b3a", small: "#b06d45", ribs: "rgba(255,255,255,.1)",
             tops: ["#ffffff", "#f2f7ff", "#ffffff"], stitch: "rgba(255,255,255,.95)", icing: true },
     coin: { fill: "#ff6b6b", ring: "#b23a3a", gold: "#ffdf3a", goldRing: "#e07a00", holes: "#fffaf0" },
-    drop: "icicle", dropWord: "icicle", outText: "🧊 Iced out!",
+    drop: "icicle", dropWord: "icicle", dropIcon: "🧊", outText: "🧊 Iced out!",
+    goldName: "golden button", goldWord: "gold", bonkText: "BONK!", stealText: "STOLEN!",
     confetti: ["#ffffff", "#bfe3ff", "#ff6b6b", "#5fcf6b", "#ffdf3a"],
     weather: "snow",
     canvasBg: "#2a3170",
   },
+  // 16-bit "Pixel Riot": drawn by retro.js on a 3px grid (see `pixel`).
+  retro: {
+    pixel: true,
+    sky: ["#06021a", "#ff7a5c"],
+    plat: { tops: [retro.NEON.pink, retro.NEON.cyan, retro.NEON.lime] },
+    drop: "dagger", dropWord: "dagger", dropIcon: "🗡️", outText: "💀 FRAGGED!",
+    goldName: "power gem", goldWord: "gem", bonkText: "REKT!", stealText: "YOINK!",
+    confetti: [retro.NEON.pink, retro.NEON.cyan, retro.NEON.yellow, retro.NEON.lime, "#ffffff"],
+    weather: "embers",
+    canvasBg: "#06021a",
+  },
 };
-let T = THEMES.paper;
-let themeKey = "paper";
+const DEFAULT_THEME = "retro";
+let T = THEMES[DEFAULT_THEME];
+let themeKey = null;
 function setTheme(key) {
   if (!THEMES[key] || key === themeKey) return;
   themeKey = key;
   T = THEMES[key];
   bgCache = null;
   document.body.dataset.theme = key;
-  localStorage.setItem("pp-theme", key);
 }
 
 // Deterministic pseudo-random so torn edges don't flicker.
@@ -826,6 +848,7 @@ function tornRect(g, x, y, w, h, seed, jag = 3) {
 
 let bgCache = null;
 function drawBackground(t) {
+  if (T.pixel) { retro.drawBackground(ctx, t, W, H, state.level.platforms); return; }
   if (!bgCache) {
     bgCache = document.createElement("canvas");
     bgCache.width = W; bgCache.height = H;
@@ -918,6 +941,7 @@ const snowflakes = Array.from({ length: 70 }, (_, i) => ({
   x: rand(i * 3) * W, y: rand(i * 5 + 1) * H, r: 1.5 + rand(i * 11) * 2.5, v: 25 + rand(i * 13) * 45,
 }));
 function drawWeather(t, dt) {
+  if (T.weather === "embers") { retro.drawEmbers(ctx, t, dt, W, H); return; }
   if (T.weather !== "snow") return;
   ctx.save();
   ctx.fillStyle = "rgba(255,255,255,.85)";
@@ -940,7 +964,8 @@ function paperBlob(path, fill, outline = 3) {
   ctx.fillStyle = fill; ctx.fill();
 }
 
-function drawPlatforms() {
+function drawPlatforms(t) {
+  if (T.pixel) { retro.drawPlatforms(ctx, t, W, H, state.level.platforms); return; }
   state.level.platforms.forEach(([x, y, w, h], i) => {
     const big = h > 30;
     ctx.save();
@@ -981,6 +1006,7 @@ function drawCoins(t) {
     if (c.pending && performance.now() - c.pending < 800) continue;
     const pop = Math.min(1, (t - (c.born || 0)) / 250);
     const bob = Math.sin(t / 300 + c.x) * 4;
+    if (T.pixel) { retro.drawCoin(ctx, c.x, c.y + bob, t, c.gold, pop); continue; }
     const spin = Math.cos(t / 400 + c.y);
     ctx.save();
     ctx.translate(c.x, c.y + bob);
@@ -1018,6 +1044,7 @@ function drawPlayer(p, t, isMe) {
   const playing = state.room.state === "playing";
   const ghost = playing && p.out;
   const blinking = playing && p.hitAt && performance.now() - p.hitAt < 1500 && Math.floor(t / 90) % 2;
+  if (T.pixel) { drawPixelPlayer(p, t, isMe, { ghost, blinking, playing }); return; }
 
   ctx.save();
   if (ghost) ctx.globalAlpha = 0.35;
@@ -1129,8 +1156,29 @@ function drawPlayer(p, t, isMe) {
   if (playing && state.room.bomb === p.id) drawBomb(p.x + p.f * 24, p.y - 6, t, state.room.sizzling);
 }
 
+// Retro theme: the 16-bit fighter, its pixel name tag and emote.
+function drawPixelPlayer(p, t, isMe, { ghost, blinking, playing }) {
+  ctx.save();
+  if (ghost) ctx.globalAlpha = 0.35;
+  else if (blinking) ctx.globalAlpha = 0.45;
+  retro.drawPlayer(ctx, p, t, {
+    face: retro.pixelFace(p, p.video, isMe), bot: p.bot, squash: p.squash,
+    king: playing && state.room.mode === "crown" && state.room.king === p.id,
+  });
+  p.squash = Math.max(0, (p.squash || 0) - 0.06);
+  retro.drawTag(ctx, (isMe ? "you" : p.name) + (ghost ? " 👻" : ""), p.x, p.y - 96, isMe ? retro.NEON.yellow : p.color);
+  if (p.emote && performance.now() < p.emote.until) {
+    const k = 1 - (p.emote.until - performance.now()) / 1800;
+    ctx.font = "30px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText(p.emote.e, p.x + 30, p.y - 90 - k * 20);
+  }
+  ctx.restore();
+  if (playing && state.room.bomb === p.id) drawBomb(p.x + p.f * 24, p.y - 6, t, state.room.sizzling);
+}
+
 // Hot Potato: a cut-paper bomb with a sputtering fuse.
 function drawBomb(x, y, t, hot) {
+  if (T.pixel) { retro.drawBomb(ctx, x, y, t, hot); return; }
   const wob = Math.sin(t / (hot ? 25 : 70)) * (hot ? 0.3 : 0.12);
   ctx.save();
   ctx.translate(x, y); ctx.rotate(wob);
@@ -1162,6 +1210,7 @@ function drawBooms(t) {
   state.booms = state.booms.filter((b) => t - b.born < 700);
   for (const b of state.booms) {
     const k = (t - b.born) / 700;
+    if (T.pixel) { retro.drawBoom(ctx, b, t); continue; }
     ctx.save();
     ctx.globalAlpha = 1 - k;
     ctx.translate(b.x, b.y - 20);
@@ -1202,11 +1251,7 @@ function drawHill(t) {
   // contested? say so above the crown
   const n = state.room.onHill || 0;
   if (n > 1) {
-    ctx.save();
-    ctx.font = "bold 15px Trebuchet MS, sans-serif"; ctx.textAlign = "center";
-    ctx.fillStyle = "#2b2233";
-    ctx.fillText(`${n} sharing — stomp them off!`, cx, cy - 26);
-    ctx.restore();
+    say(`${n} sharing — stomp them off!`, cx, cy - 26, 15, "#2b2233");
   }
   // the next crowned platform blinks a few seconds before the crown moves
   const j = state.room.hillNext;
@@ -1215,13 +1260,13 @@ function drawHill(t) {
     ctx.save();
     ctx.setLineDash([6, 6]); ctx.strokeStyle = "#ff6b5b"; ctx.lineWidth = 3;
     ctx.strokeRect(nx - 4, ny - 70, nw + 8, 66);
-    ctx.font = "bold 16px Trebuchet MS, sans-serif"; ctx.textAlign = "center"; ctx.fillStyle = "#ff6b5b";
-    ctx.fillText("👑 next!", nx + nw / 2, ny - 78);
+    say("👑 next!", nx + nw / 2, ny - 78, 16, "#ff6b5b");
     ctx.restore();
   }
 }
 
 function drawCrownShape() {
+  if (T.pixel) { retro.drawCrown(ctx, 4); return; }
   paperBlob(() => {
     ctx.beginPath();
     ctx.moveTo(-20, 10); ctx.lineTo(-22, -10); ctx.lineTo(-10, 0); ctx.lineTo(0, -16);
@@ -1243,13 +1288,37 @@ function drawWave(t) {
   const half = w.width / 2 - 14;
   ctx.fillRect(w.gap - half, 0, half * 2, H);
   ctx.globalAlpha = Math.min(1, left * 3);
-  ctx.font = "bold 18px Trebuchet MS, sans-serif"; ctx.textAlign = "center"; ctx.fillStyle = "#1d6b28";
-  ctx.fillText("⬇ SAFE ⬇", w.gap, 60);
+  say("⬇ SAFE ⬇", w.gap, 60, 18, T.pixel ? retro.NEON.lime : "#1d6b28");
+  ctx.restore();
+}
+
+// The paper themes write in dark ink; on the retro night that would vanish.
+const inkToWhite = (c) => (!c || c === "#2b2233" ? "#ffffff" : c);
+
+// Bold caption centred on x with its baseline at y: pixel font in the retro theme.
+function say(text, x, y, px, color) {
+  if (T.pixel) {
+    const s = px >= 30 ? Math.round(px / 7) : 2, half = retro.textWidth(text, s) / 2;
+    retro.ptext(ctx, text, Math.max(half + 4, Math.min(W - half - 4, x)), y, { s, color: inkToWhite(color) });
+    return;
+  }
+  ctx.save();
+  ctx.font = `bold ${px}px Trebuchet MS, sans-serif`; ctx.textAlign = "center"; ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
   ctx.restore();
 }
 
 function drawPops(t) {
   state.pops = state.pops.filter((p) => t - p.born < 1100);
+  if (T.pixel) {
+    for (const p of state.pops) {
+      const k = (t - p.born) / 1100;
+      if (k > 0.75 && Math.floor(t / 60) % 2) continue; // blink out
+      const s = k < 0.08 ? 1 : [...p.text].length > 12 ? 2 : 3;
+      retro.ptext(ctx, p.text, p.x, Math.round((p.y - k * 50) / 3) * 3, { s, color: inkToWhite(p.color) });
+    }
+    return;
+  }
   ctx.save();
   ctx.textAlign = "center"; ctx.lineJoin = "round";
   for (const p of state.pops) {
@@ -1274,6 +1343,12 @@ function drawBanner(t) {
   ctx.save();
   ctx.globalAlpha = Math.min(1, (b.dur - age) / 0.3);
   ctx.translate(W / 2, 150);
+  if (T.pixel) {
+    ctx.scale(pop, pop);
+    retro.drawBanner(ctx, b, t, W);
+    ctx.restore();
+    return;
+  }
   ctx.rotate(-0.035 + Math.sin(t / 300) * 0.01);
   ctx.scale(pop, pop);
   ctx.font = "bold 44px Trebuchet MS, sans-serif";
@@ -1292,6 +1367,11 @@ function drawDrops(dt) {
   for (const [id, d] of state.drops) {
     d.y += d.speed * dt;
     if (d.y > H + 80) { state.drops.delete(id); continue; }
+    if (T.pixel) {
+      if (d.y < 60) retro.drawWarning(ctx, d.x, performance.now());
+      retro.drawDagger(ctx, d.x, d.y, performance.now());
+      continue;
+    }
     if (d.y < 60) { // warning marker at the top edge
       ctx.fillStyle = "#ff6b5b";
       ctx.beginPath(); ctx.moveTo(d.x - 7, 2); ctx.lineTo(d.x + 7, 2); ctx.lineTo(d.x, 14); ctx.closePath(); ctx.fill();
@@ -1346,6 +1426,11 @@ function drawConfetti(dt) {
   state.confetti = state.confetti.filter((c) => (c.life -= dt) > 0 && c.y < H + 20);
   for (const c of state.confetti) {
     c.vy += 900 * dt * 0.5; c.x += c.vx * dt; c.y += c.vy * dt; c.r += c.vr * dt;
+    if (T.pixel) { // square pixels that twinkle
+      if (Math.sin(c.r * 3) > 0.7) continue;
+      ctx.fillStyle = c.c; ctx.fillRect(Math.round(c.x / 3) * 3, Math.round(c.y / 3) * 3, 6, 6);
+      continue;
+    }
     ctx.save(); ctx.translate(c.x, c.y); ctx.rotate(c.r);
     ctx.fillStyle = c.c; ctx.fillRect(-4, -2.5, 8, 5);
     ctx.restore();
@@ -1365,8 +1450,8 @@ function hudText(left) {
       if (r.king === state.me) return `${clock} — 👑 You're King! Double points`;
       return `${clock} — 👑 ${r.king ? `${nameOf(r.king)} is King — knock them off!` : "stand on the crown platform!"}`;
     case "rain":
-      if (me?.out) return `✏️ You're out — ${alive} left`;
-      return `${clock} — ✏️ dodge the ${T.dropWord}s!`;
+      if (me?.out) return `${T.dropIcon} You're out — ${alive} left`;
+      return `${clock} — ${T.dropIcon} dodge the ${T.dropWord}s!`;
     default:
       return `${clock} — ${r.frenzy ? "🔘 FRENZY! grab everything!" : "grab the buttons!"}`;
   }
@@ -1393,7 +1478,8 @@ function drawHud(t) {
     ctx.save();
     ctx.font = "bold 90px Trebuchet MS, sans-serif"; ctx.textAlign = "center";
     ctx.globalAlpha = 0.35 + 0.25 * Math.sin(t / 120);
-    ctx.fillStyle = "#ff6b5b"; ctx.fillText(Math.ceil(left), W / 2, H / 2 + 30);
+    if (T.pixel) retro.glitchText(ctx, String(Math.ceil(left)), W / 2, H / 2 + 50, 13, retro.NEON.red, 4);
+    else { ctx.fillStyle = "#ff6b5b"; ctx.fillText(Math.ceil(left), W / 2, H / 2 + 30); }
     ctx.restore();
   }
 }
@@ -1421,7 +1507,7 @@ function loop(t) {
   drawBackground(t);
   drawWave(t);
   drawHill(t);
-  drawPlatforms();
+  drawPlatforms(t);
   drawCoins(t);
   const sorted = [...state.players.values()].sort((a, b) => (a.id === state.me) - (b.id === state.me));
   for (const p of sorted) drawPlayer(p, t, p.id === state.me);
@@ -1433,8 +1519,10 @@ function loop(t) {
   ctx.restore();
   drawHud(t);
   drawBanner(t);
+  if (T.pixel) retro.postFX(ctx, t, W, H);
   requestAnimationFrame(loop);
 }
 
-// Dress the lobby page in the theme you last played with.
-setTheme(localStorage.getItem("pp-theme") || "paper");
+// Dress the lobby page in the theme you last picked (or the default).
+setTheme(THEMES[localStorage.getItem("pp-art")] ? localStorage.getItem("pp-art") : DEFAULT_THEME);
+if ($("logo-pix")) retro.drawLogo($("logo-pix"));

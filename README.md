@@ -42,8 +42,18 @@ a white cut-out border and a party-hat tab, and buttons instead of coins.
 The artwork is themable: the host picks the room's **art theme** in the lobby/results
 card and everyone in the room sees it. Themes are defined in `THEMES` in `public/main.js`
 (palette, what hangs from the sky, what falls in Pencil Rain, ambient weather), and the
-menu of names lives in `THEMES` in `game.py`.
-- ✂️ **Cut Paper** (default): the look described above.
+menu of names lives in `THEMES` in `game.py`. A new room starts in the theme its creator
+last picked, or the default.
+- 🕹️ **Pixel Riot** (default): 16-bit neon night, drawn on a 3px grid by `public/retro.js`.
+  A dithered synthwave sky with a sliced sun, a city skyline with flickering windows and a
+  "NO MERCY" billboard, a scrolling neon floor grid, a fire pit with rising embers, skulls
+  swinging on chains, steel girders with neon edges, hazard stripes and spikes. Players are
+  little pixel brawlers with a mohawk and shoulder spikes, and **webcam faces are
+  pixelated and posterized** into 16-bit portraits. Buttons become spinning coins (the
+  golden one is a power gem), Pencil Rain drops daggers, bombs and explosions are
+  chunky pixels, all text uses a built-in bitmap font, and the frame gets CRT scanlines,
+  a vignette and VHS glitches (on hits, explosions and now and then).
+- ✂️ **Cut Paper**: the look described above.
 - ❄️ **Gingerbread Night**: a starry night sky with a paper moon, paper snowflakes on
   strings, falling snow, snowy hills, iced gingerbread platforms with snow drips, red
   buttons, and icicles instead of pencils.

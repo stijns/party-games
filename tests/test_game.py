@@ -112,3 +112,9 @@ def test_theme_defaults_and_validation():
     assert len(THEMES) >= 2
     assert not room.set_theme("bogus") and room.theme == DEFAULT_THEME
     assert room.set_theme("winter") and room.snapshot()["theme"] == "winter"
+
+
+def test_pixel_riot_is_the_default_theme():
+    from game import DEFAULT_THEME, THEMES, Room
+    assert DEFAULT_THEME == "retro" and list(THEMES)[0] == "retro"
+    assert Room("ABCD").snapshot()["theme"] == "retro"

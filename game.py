@@ -72,12 +72,15 @@ MODES = {
 # Art themes. The host picks one for the room; every client draws the level in it.
 # The drawing itself lives in public/main.js (THEMES); this is just the menu.
 THEMES = {
+    "retro": {"name": "Pixel Riot", "icon": "\U0001f579\ufe0f",
+              "blurb": "16-bit neon night: a burning skyline, skulls on chains, spiked "
+                       "girders, falling daggers and CRT glitches."},
     "paper": {"name": "Cut Paper", "icon": "\u2702\ufe0f",
               "blurb": "Kraft paper, cardboard platforms and clouds on strings."},
     "winter": {"name": "Gingerbread Night", "icon": "\u2744\ufe0f",
                "blurb": "Snowfall, a paper moon and iced gingerbread platforms."},
 }
-DEFAULT_THEME = "paper"
+DEFAULT_THEME = "retro"
 
 # Platforms are (x, y, w, h) in logical pixels. The floor is split in two to
 # leave a pit in the middle; falling in respawns you at the top.

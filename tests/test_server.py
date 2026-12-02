@@ -135,7 +135,7 @@ async def test_host_picks_art_theme(client):
     a = await client.ws_connect("/ws")
     await a.send_json({"t": "create", "name": "Ann", "theme": "winter"})
     welcome = await a.receive_json()
-    assert set(welcome["themes"]) >= {"paper", "winter"}
+    assert set(welcome["themes"]) >= {"retro", "paper", "winter"}
     assert welcome["room"]["theme"] == "winter"
     code = welcome["room"]["code"]
 
