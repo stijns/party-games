@@ -7,7 +7,7 @@ turns on their webcam and **their face becomes their character's head**, so it
 feels like you're playing in the same room.
 
 - Make a room, share the 4-letter code (or the `?room=CODE` link), and up to 8 people join.
-- The host picks one of thirteen party games before each round. Inspired by Mario Party,
+- The host picks one of fifteen party games before each round. Inspired by Mario Party,
   Fall Guys, WarioWare and Pummel Party, and **every game has its own arena**: its own
   layout, physics and gadgets (springs, conveyor belts, ice, low gravity, a screen that
   wraps around, lava/water/void pits) and its own colour mood and backdrop.
@@ -57,8 +57,24 @@ feels like you're playing in the same room.
     shoves. Snowballs splat on platforms, so they're cover.
   - 🖌️ **Paint Party** (🎨 *Paint Studio*, with a spring): every tile you walk on turns
     your colour. Stomp someone for a paint splash around them. Most tiles at the end wins.
+  - 🏁 **Obstacle Dash** (think Fall Guys races; 🏁 *Dash Course*, five screens wide, the
+    camera follows you): **Hammer Alley** (swinging hammers knock you flying), **Tip Toe**
+    (two rows of tiles over lava, one tile of every pair is fake and drops you; once someone
+    falls through one, everybody sees it), the **Treadmill** (a conveyor running backwards;
+    the spring takes you up to the fast lane) and **Boulder Run** (jump the rolling
+    boulders). Fall in and you're back at your last 🚩 checkpoint. Finishing 1st/2nd/3rd…
+    scores 12/10/8/7/6/5; the first finish leaves everyone else 25 seconds. If you don't
+    finish, you score a point per checkpoint. A map at the top shows where everyone is.
+  - 🌋 **Lava Tower** (🗻 *Volcano Shaft*, six screens tall): climb thirty storeys of ledges
+    while the lava rises, slowly at first and faster and faster. Cracked ledges crumble a
+    moment after you land (and come back later), springs skip three floors, conveyors push
+    you around, and a stomp can knock a rival off their ledge. If they hit the lava within
+    4 s you get +3. +1 per metre climbed (a storey is 2 m), and reaching the summit
+    first is worth +15 (then +10, +7…). Touch the lava and you're out. A meter at the side
+    shows everyone's height and the lava.
 - Land on heads to stun people and **knock them back** in every game. Knocked-out players watch as ghosts.
-- The lobby shows the picked game's arena behind the card, so you can walk around it before the round.
+- The lobby shows the picked game's arena behind the card, so you can walk around it before the round
+  (in Obstacle Dash you can practise the whole course, hammers included).
 - **Party standings**: 1st/2nd/3rd place in a round earn 3/2/1 ⭐, and the stars add up
   over the session. The results card shows the round and the overall standings.
 - **All-time scoreboard**: every round in every room adds to a shared, permanent board
@@ -117,7 +133,8 @@ Without a camera you get a doodled face, and you still see everyone else's camer
 - `server.py` (aiohttp) serves `public/` and runs a WebSocket at `/ws` for rooms,
   position relay and WebRTC signaling.
 - `game.py` holds the server-side rules: rooms, host, game modes and their arenas
-  (`ARENAS`: platforms, spawns, physics, springs, belts, wrap, pit and backdrop), round
+  (`ARENAS`: platforms, spawns, physics, springs, belts, wrap, pit, backdrop, and for the
+  scrolling arenas their size, hammers, boulders, fake tiles, checkpoints and lava), round
   timer, pickups, stomps and knockback, the bomb, the crown, the pencils and shelters,
   colour calls, ? blocks, the star, micro games, snowballs, paint and party points. Human movement
   is simulated on each client. `Room.update()` runs 20 times a second from the

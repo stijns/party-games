@@ -143,8 +143,20 @@ function sceneFor(W, H, platforms) {
   if (x0 < W) floorGaps.push([x0, W]);
   scene = { platforms, floorGaps, antennas: [], windows: [], stars: [], billboard: null };
   scene.bg = makeBackground(W, H, scene);
-  scene.plats = makePlatforms(W, H, platforms);
   return scene;
+}
+
+// Platform art is cached per level too, as big as the level (wider or taller than the
+// screen in the scrolling arenas; Lava Tower goes up into negative y).
+let platScene = null;
+function platsFor(W, H, platforms) {
+  if (platScene && platScene.platforms === platforms) return platScene;
+  let right = W, top = 0;
+  for (const [x, y, w] of platforms) { right = Math.max(right, x + w + 8 * P); top = Math.min(top, y - 8 * P); }
+  top = Math.floor(top / P) * P;
+  const shifted = platforms.map(([x, y, w, h]) => [x, y - top, w, h]);
+  platScene = { platforms, top, c: makePlatforms(right, H - top, shifted) };
+  return platScene;
 }
 
 function makeBackground(W, H, sc) {
@@ -372,8 +384,8 @@ export function drawBackground(g, t, W, H, platforms) {
 }
 
 export function drawPlatforms(g, t, W, H, platforms) {
-  const sc = sceneFor(W, H, platforms);
-  g.drawImage(sc.plats, 0, 0);
+  const ps = platsFor(W, H, platforms);
+  g.drawImage(ps.c, 0, ps.top);
   // a glint runs along each neon edge
   platforms.forEach(([x, y, w], i) => {
     const sx = snap(x + ((t * 0.18 + i * 137) % (w + 240)) - 120);

@@ -112,6 +112,18 @@ FROZEN_SECONDS = 0.7
 # Paint Party: paint the floor tiles you walk on; most tiles at the end wins
 CELL = 40             # width of a paintable cell
 SPLASH = 2            # a stomp splashes this many cells either side of where you land
+# Obstacle Dash (think Fall Guys races): a course several screens wide. First across
+# the line scores most; after the first finish there's RACE_HURRY seconds left.
+FINISH_POINTS = (12, 10, 8, 7, 6, 5, 5, 5)
+RACE_HURRY = 25.0
+HAZARD_STUN = 0.5     # a hammer or boulder stuns you this long
+HAMMER_R = 30         # radius of a hammer head / its hitbox
+# Lava Tower: climb while the lava rises; +1 per metre (50 px) climbed, bonus at the top
+METRE = 50
+SUMMIT_BONUS = (15, 10, 7, 5, 4, 3, 3, 3)
+LAVA_KO = 3           # stomp someone and they fall in the lava within KO_CREDIT: +3
+CRUMBLY_FUSE = 0.8
+CRUMBLY_BACK = 3.5
 # Party standings: points for 1st/2nd/3rd place in each round, kept across rounds.
 PARTY_POINTS = (3, 2, 1)
 
@@ -156,10 +168,18 @@ MODES = {
     "paint": {"name": "Paint Party", "icon": "\U0001f58c\ufe0f", "seconds": 60,
               "blurb": "Every tile you walk on turns your colour; stomp someone for a paint "
                        "splash. Whoever owns the most tiles at the end wins."},
+    "race": {"name": "Obstacle Dash", "icon": "\U0001f3c1", "seconds": 120,
+             "blurb": "A race over five screens: swinging hammers, a tile bridge where half the "
+                      "tiles are fake, a backwards conveyor, rolling boulders. First across the "
+                      "line wins; after that, 25 seconds for everyone else."},
+    "tower": {"name": "Lava Tower", "icon": "\U0001f30b", "seconds": 100,
+              "blurb": "Climb! The lava rises faster and faster. Cracked ledges crumble, springs "
+                       "skip floors, stomps knock rivals down. A point per metre, a big bonus "
+                       "for reaching the top first."},
 }
 
 # Modes where you can be knocked out (latecomers watch as ghosts).
-ELIMINATION = ("potato", "rain", "color", "rope", "crumble", "micro")
+ELIMINATION = ("potato", "rain", "color", "rope", "crumble", "micro", "tower")
 # Modes where falling into the pit counts (the server watches for it).
 PIT_MODES = ("bumper", "crumble", "color")
 
@@ -191,6 +211,8 @@ COLORS = ["#ff6b5b", "#3fb8af", "#ffc94a", "#7d6bff",
 #   hazard   what fills the pit (lava, water, void, slime): only the look
 #   hue      colour shift for the backdrop, so every arena looks different
 #   deco     backdrop decoration drawn by the client (drawDeco in main.js)
+#   width    wider than the screen: the camera scrolls sideways (Obstacle Dash)
+#   top      above 0: the level goes up off the screen and the camera climbs (Lava Tower)
 def _arena(name, icon, platforms, *, spawns=None, spots=None, **extra) -> dict:
     platforms = [tuple(p) for p in platforms]
     if spots is None:  # a few points above every platform (buttons, the star)
@@ -203,7 +225,7 @@ def _arena(name, icon, platforms, *, spawns=None, spots=None, **extra) -> dict:
     return {"name": name, "icon": icon, "width": WIDTH, "height": HEIGHT,
             "platforms": platforms, "spawns": [tuple(s) for s in spawns],
             "spots": [tuple(s) for s in spots], "physics": {}, "pads": [], "belts": [],
-            "wrap": False, "hazard": None, "hue": 0, **extra}
+            "wrap": False, "hazard": None, "hue": 0, "top": 0, **extra}
 
 
 def _tiles(rows, w, gap, y_list, offset=0):
@@ -216,8 +238,84 @@ def _tiles(rows, w, gap, y_list, offset=0):
     return out
 
 
+def _race_course() -> dict:
+    """Obstacle Dash: start -> Hammer Alley -> Tip Toe -> Treadmill -> Boulder Run -> finish.
+
+    Extras the client and bots read: `hammers` (pivot x, y, length, swing in radians,
+    period, phase), `boulders` (from x, to x, ground y, radius, speed, period, phase),
+    `tiptoe` (pairs of tile indexes: one of each pair is fake every round),
+    `checkpoints` (line x, respawn x, respawn y) and `finish` (line x).
+    """
+    stand = 500 - PH / 2 - 2
+    plats = [(0, 500, 560, 40),                                    # 0 start
+             (640, 500, 1000, 40), (880, 370, 150, 22), (1220, 350, 150, 22),  # Hammer Alley
+             ]
+    tiptoe = []
+    for k in range(7):                                             # Tip Toe: two rows over lava
+        x = 1700 + k * 125
+        tiptoe.append((len(plats), len(plats) + 1))
+        plats += [(x, 370, 95, 22), (x, 470, 95, 22)]
+    tread = len(plats)
+    plats += [(2600, 500, 900, 40),                                # Treadmill (runs backwards)
+              (2880, 380, 120, 22), (3200, 380, 120, 22),         # ledges up to the fast lane
+              (2760, 250, 220, 22), (3060, 250, 220, 22), (3340, 250, 200, 22)]
+    plats += [(3580, 500, 920, 40),                                # Boulder Run
+              (3820, 380, 140, 22), (4120, 360, 140, 22),
+              (4560, 500, 240, 40)]                                # the finish podium
+    return _arena(
+        "Dash Course", "\U0001f3c1", plats, width=4800,
+        spawns=[(60 + k * 55, stand) for k in range(8)],
+        hammers=[(830, 110, 330, 1.05, 2.6, 0.0), (1070, 110, 330, 1.05, 2.2, 1.6),
+                 (1310, 110, 330, 1.05, 2.8, 3.1), (1530, 110, 330, 1.05, 2.0, 4.4)],
+        boulders=[(4480, 3560, 500, 28, 330, 3.4, 0.0), (4480, 3560, 500, 22, 420, 4.1, 1.7)],
+        tiptoe=tiptoe, belts=[[tread, -150]], pads=[(2690, 500, 60, 1250)],
+        checkpoints=[(1560, 1590, stand), (2620, 2660, stand), (3600, 3640, stand)],
+        signs=[(470, 500, "HAMMER ALLEY"), (1590, 500, "TIP TOE: some tiles are FAKE"),
+               (2650, 500, "TREADMILL: take the spring!"), (3640, 500, "BOULDER RUN")],
+        finish=4580, hazard="lava", hue=15, deco="stands")
+
+
+def _lava_tower(seed: int = 35, storeys: int = 30) -> dict:
+    """Lava Tower: two zig-zagging lanes of ledges up a shaft, a summit at the top.
+
+    Built from a fixed seed so the layout is the same every round (and on every client).
+    Ledges narrow on the way up and more of them are `crumbly`.
+    """
+    rng = random.Random(seed)
+    plats = [FLOOR]
+    lanes = [260.0, 700.0]
+    crumbly, belts, pads = [], [], []
+    for k in range(1, storeys + 1):
+        y = 500 - 100 * k
+        up = k / storeys
+        for li in range(2):
+            lanes[li] += rng.choice((-1, 1)) * rng.uniform(60, 160)
+            lo, hi = (80, 400) if li == 0 else (560, 880)
+            lanes[li] = min(max(lanes[li], lo), hi)
+            w = rng.uniform(170, 210) - 70 * up
+            x = round(min(max(lanes[li] - w / 2, 0), WIDTH - w))
+            i = len(plats)
+            plats.append((x, y, round(w), 22))
+            roll = rng.random()
+            if k % 6 == 3 and li == (k // 6) % 2:  # a spring that skips three floors
+                pads.append((x + round(w / 2) - 25, y, 50, 1150))
+            elif k > 3 and roll < 0.15 + 0.35 * up:
+                crumbly.append(i)
+            elif 10 <= k <= 22 and roll < 0.55:
+                belts.append([i, rng.choice((-1, 1)) * 120])
+    summit_y = 500 - 100 * (storeys + 1)
+    plats.append((330, summit_y, 300, 40))
+    return _arena(
+        "Volcano Shaft", "\U0001f5fb", plats, top=summit_y - 300,
+        spawns=[(80 + k * 114, 500 - PH / 2 - 2) for k in range(8)],
+        crumbly=crumbly, belts=belts, pads=pads, summit=len(plats) - 1,
+        # lava_y(t) = start - (v0 t + acc t^2 / 2) after `grace` seconds, never above `stop`
+        lava={"start": 590, "v0": 16, "acc": 0.75, "grace": 5.0, "stop": summit_y + 70},
+        hazard="lava", hue=5, deco="shaft")
+
+
 FLOOR = (0, 500, WIDTH, 40)
-HEX = [(k * 60 + 2, y, 56, 22) for y in (150, 260, 370, 480) for k in range(16)]
+HEX =[(k * 60 + 2, y, 56, 22) for y in (150, 260, 370, 480) for k in range(16)]
 
 ARENAS = {
     "buttons": _arena("Rooftop Loop", "\U0001f3d9\ufe0f", [
@@ -271,6 +369,8 @@ ARENAS = {
         FLOOR, (100, 400, 200, 22), (660, 400, 200, 22), (380, 320, 200, 22),
         (60, 260, 180, 22), (720, 260, 180, 22), (380, 180, 200, 22)],
         pads=[(455, 500, 50, 1100)], hue=320, deco="splats"),
+    "race": _race_course(),
+    "tower": _lava_tower(),
 }
 
 # The classic stage (still used before anyone has picked a game).
@@ -281,6 +381,40 @@ SPAWNS = LEVEL["spawns"]
 
 def _sign(v: float) -> int:
     return (v > 0) - (v < 0)
+
+
+# Moving hazards are pure functions of the round clock, so the browser (main.js
+# hammerHead / boulderAt / lavaY) and the server agree on where they are without
+# sending them every frame.
+def hammer_head(h, t: float) -> tuple[float, float, float]:
+    """Centre of a swinging hammer head at time t, and which way it's swinging."""
+    x, y, length, amp, period, phase = h
+    w = 2 * math.pi / period
+    a = amp * math.sin(w * t + phase)
+    swing = amp * w * math.cos(w * t + phase)
+    return x + length * math.sin(a), y + length * math.cos(a), swing
+
+
+def boulder_at(b, t: float) -> tuple[float, float] | None:
+    """Where a rolling boulder is at time t (None between boulders)."""
+    x0, x1, ground, r, speed, period, phase = b
+    d = ((t + phase) % period) * speed
+    if d > abs(x1 - x0):
+        return None
+    return x0 + _sign(x1 - x0) * d, ground - r
+
+
+def lava_y(lava: dict, t: float) -> float:
+    """Height of the lava surface t seconds into a Lava Tower round."""
+    s = max(0.0, t - lava["grace"])
+    return max(lava["stop"], lava["start"] - (lava["v0"] * s + 0.5 * lava["acc"] * s * s))
+
+
+def body_hits_circle(px: float, py: float, cx: float, cy: float, r: float) -> bool:
+    """Does a player box centred on (px, py) touch the circle?"""
+    nx = min(max(cx, px - PW / 2), px + PW / 2)
+    ny = min(max(cy, py - PH / 2), py + PH / 2)
+    return (nx - cx) ** 2 + (ny - cy) ** 2 < r * r
 
 
 def new_room_code(existing: set[str], rng: random.Random | None = None) -> str:
@@ -320,12 +454,16 @@ class Player:
     hit_by: str | None = None  # who shoved this player last, and when
     hit_at: float = -100.0
     f: int = 1                 # which way they face (snowballs fly that way)
+    progress: int = 0          # Obstacle Dash: checkpoints passed; Lava Tower: metres climbed
+    bonus: int = 0             # Lava Tower: summit bonus and lava knockouts
+    done: int | None = None    # finishing place (Obstacle Dash finish / Lava Tower summit)
+    prev_feet: float | None = None
 
     def public(self) -> dict:
         return {"id": self.id, "name": self.name, "color": self.color,
                 "x": self.x, "y": self.y, "score": self.score,
                 "bot": self.bot, "out": self.out, "lives": self.lives,
-                "party": self.party}
+                "party": self.party, "progress": self.progress, "done": self.done}
 
 
 @dataclass
@@ -400,6 +538,9 @@ class Room:
     # Paint Party: platform -> owner id per cell
     paint: dict[int, list] = field(default_factory=dict)
     _paint_clock: float = 0.0
+    # Obstacle Dash: fake Tip Toe tiles not found yet; finishing order (also Lava Tower's summit)
+    fakes: set[int] = field(default_factory=set)
+    finishers: list[str] = field(default_factory=list)
     # called with (mode, results) when a round ends; results are humans with a scoreboard key
     on_round_end: Callable[[str, list[dict]], None] | None = None
     _block_seq: int = 0
@@ -506,6 +647,7 @@ class Room:
         for i, p in enumerate(self.players.values()):
             p.score, p.out, p.lives = 0, False, ROPE_LIVES if self.mode == "rope" else LIVES
             p.falling, p.hit_by = False, None
+            p.progress, p.bonus, p.done, p.prev_feet = 0, 0, None, None
             if self.mode == "micro":
                 p.lives = MICRO_LIVES
             p.safe_until, p.hill_time = 0.0, 0.0
@@ -539,6 +681,8 @@ class Room:
             self._drop_star()
         elif self.mode == "rope":
             self.rope_next = now + ROPE_FIRST
+        elif self.mode == "race":  # one tile of every Tip Toe pair is fake this round
+            self.fakes = {pair[self.rng.randrange(2)] for pair in self.level["tiptoe"]}
 
     def _reset_extras(self) -> None:
         self.panels, self.call_color, self.calls = [], None, 0
@@ -557,6 +701,8 @@ class Room:
         self.last_throw.clear()
         self.paint = {}
         self._paint_clock = 0.0
+        self.fakes = set()
+        self.finishers = []
 
     def _end_round(self) -> None:
         self.state = "results"
@@ -644,8 +790,8 @@ class Room:
         x, y = float(x), float(y)
         if not (math.isfinite(x) and math.isfinite(y)):
             return
-        p.x = min(max(x, -50.0), WIDTH + 50.0)
-        p.y = min(max(y, -200.0), HEIGHT + 200.0)
+        p.x = min(max(x, -50.0), self.level["width"] + 50.0)
+        p.y = min(max(y, self.level["top"] - 200.0), HEIGHT + 200.0)
         if f in (1, -1):
             p.f = f
 
@@ -1408,6 +1554,128 @@ class Room:
             self._paint_scores()
             events.append({"t": "paint", "cells": changed, "scores": self.scores()})
 
+    # Obstacle Dash ------------------------------------------------------------------
+    def _update_race(self, now: float, events: list) -> None:
+        L = self.level
+        changed = False
+        for p in self.players.values():
+            feet = p.y + PH / 2
+            prev, p.prev_feet = p.prev_feet, feet
+            if prev is not None:  # dropped through a fake Tip Toe tile: now everyone knows
+                for i in sorted(self.fakes):
+                    px, py, pw, _ = self.plats[i]
+                    if px - 4 <= p.x <= px + pw + 4 and prev <= py + 2 < feet:
+                        self.fakes.discard(i)
+                        self.gone[i] = math.inf
+                        events.append({"t": "reveal", "index": i, "by": p.id})
+            if p.out or p.done is not None:
+                continue
+            n = sum(1 for cx, _, _ in L["checkpoints"] if p.x >= cx)
+            if n > p.progress and feet <= HEIGHT:
+                p.progress = p.score = n
+                changed = True
+                events.append({"t": "checkpoint", "id": p.id, "n": n})
+            if p.x >= L["finish"] and feet <= 506:
+                p.done = len(self.finishers)
+                self.finishers.append(p.id)
+                p.score = FINISH_POINTS[min(p.done, len(FINISH_POINTS) - 1)]
+                changed = True
+                events.append({"t": "finish", "id": p.id, "place": p.done, "pts": p.score})
+                if p.done == 0 and self.round_ends - now > RACE_HURRY:
+                    self.round_ends = now + RACE_HURRY
+                    events.append({"t": "hurry", "left": RACE_HURRY})
+        if changed:
+            events.append({"t": "scores", "scores": self.scores()})
+        racing = [p for p in self.active() if p.done is None]
+        if self.players and not racing:
+            self._end_round()
+            events.append({"t": "state", "room": self.snapshot(now)})
+
+    def race_hazard(self, x: float, y: float, t: float) -> int | None:
+        """Is a body at (x, y) touching a hammer or boulder? Returns the shove direction."""
+        for h in self.level.get("hammers", ()):
+            hx, hy, swing = hammer_head(h, t)
+            if body_hits_circle(x, y, hx, hy, HAMMER_R):
+                return _sign(swing) or (1 if x > hx else -1)
+        for b in self.level.get("boulders", ()):
+            at = boulder_at(b, t)
+            if at and body_hits_circle(x, y, at[0], at[1], b[3]):
+                return _sign(b[1] - b[0])
+        return None
+
+    def _respawn_point(self, p: Player) -> tuple[float, float]:
+        L = self.level
+        if self.mode == "race" and self.state == "playing" and p.progress:
+            _, x, y = L["checkpoints"][p.progress - 1]
+            return x + self.rng.uniform(-25, 25), y
+        return self.rng.choice(L["spawns"])
+
+    # Lava Tower -----------------------------------------------------------------------
+    def _summit_spot(self, offset: float = 0.0) -> tuple[float, float]:
+        px, py, pw, _ = self.plats[self.level["summit"]]
+        return px + pw / 2 + offset * (pw / 2 - 30), py - PH / 2 - 2
+
+    def _update_tower(self, now: float, dt: float, events: list) -> None:
+        L = self.level
+        lava = lava_y(L["lava"], now - self.round_started)
+        crumbly = set(L["crumbly"])
+        for p in self.active():  # cracked ledges give way a moment after you land
+            i = self.platform_under(p)
+            if i in crumbly and i not in self.cracks:
+                self.cracks[i] = CRUMBLY_FUSE
+        for i, left in list(self.cracks.items()):
+            left -= dt
+            if left <= 0:
+                del self.cracks[i]
+                self.crack_level.pop(i, None)
+                self.gone[i] = now + CRUMBLY_BACK
+                events.append({"t": "crumble", "index": i})
+                continue
+            self.cracks[i] = left
+            level = min(4, 1 + int((1 - left / CRUMBLY_FUSE) * 4))
+            if level != self.crack_level.get(i):
+                self.crack_level[i] = level
+                events.append({"t": "crack", "index": i, "level": level})
+        self._restore_gone(now, events)
+        changed = False
+        for p in self.active():
+            if p.done is not None:
+                continue
+            if p.y + PH / 2 > lava + 6:  # in the lava: out (and a point for whoever pushed you)
+                p.out = True
+                q = self.players.get(p.hit_by or "")
+                by = None
+                if q is not None and q is not p and not q.out and now - p.hit_at <= KO_CREDIT:
+                    by = q.id
+                    q.bonus += LAVA_KO
+                    q.score = q.progress + q.bonus
+                body = self.bots.get(p.id)
+                if body is not None:  # ghosts watch from the top
+                    body.place(*self._summit_spot(body.offset))
+                events.append({"t": "ko", "id": p.id, "by": by, "out": True,
+                               "pts": LAVA_KO if by else 0, "scores": self.scores()})
+                continue
+            i = self.platform_under(p)
+            if i is None:
+                continue
+            metres = int((500 - self.plats[i][1]) // METRE)
+            if metres > p.progress:
+                p.progress = metres
+                changed = True
+            if i == L["summit"]:
+                p.done = len(self.finishers)
+                self.finishers.append(p.id)
+                gain = SUMMIT_BONUS[min(p.done, len(SUMMIT_BONUS) - 1)]
+                p.bonus += gain
+                changed = True
+                events.append({"t": "summit", "id": p.id, "place": p.done, "pts": gain})
+            p.score = p.progress + p.bonus
+        if changed:
+            events.append({"t": "scores", "scores": self.scores()})
+        if self.players and not [p for p in self.active() if p.done is None]:
+            self._end_round()
+            events.append({"t": "state", "room": self.snapshot(now)})
+
     # -- bots -----------------------------------------------------------------
     def _bot_goal(self, p: Player, bot: Bot, now: float) -> None:
         if self.state == "playing" and self.mode == "rain" and not p.out:
@@ -1447,7 +1715,19 @@ class Room:
         def nearest(cands):
             return min(cands, key=lambda q: (q.x - p.x) ** 2 + (q.y - p.y) ** 2, default=None)
 
-        if self.state != "playing" or p.out:
+        if self.mode == "tower":  # always up (ghosts wait at the top)
+            if self.state == "playing" and not p.out and self.rng.random() < (1 - bot.skill) * 0.3:
+                bot.goal = (bot.x, bot.y)  # a nervous look down
+                bot.next_think = now + 0.5
+            else:
+                bot.goal = self._summit_spot(bot.offset)
+        elif self.mode == "race" and self.state == "playing" and not p.out:
+            if p.done is None:
+                bot.goal = (self.level["finish"] + 120, 500 - PH / 2)
+            else:  # celebrate on the podium
+                fx, fy, fw, _ = self.plats[-1]
+                bot.goal = (fx + fw / 2 + bot.offset * (fw / 2 - 30), fy - PH / 2)
+        elif self.state != "playing" or p.out:
             wander()
         elif self.mode == "buttons":
             rich = [q for q in others if q.score > 0
@@ -1608,6 +1888,25 @@ class Room:
             tx = m["target"][0]
             bot.goal = (80 if tx > WIDTH / 2 else WIDTH - 80, fy)
 
+    def _bot_race_dodge(self, p: Player, bot: Bot, now: float) -> None:
+        """Jump the boulders; a careful bot waits for a hammer to swing past."""
+        if not bot.ground:
+            return
+        t = now - self.round_started
+        for b in self.level["boulders"]:
+            at = boulder_at(b, t + 0.12 + (1 - bot.skill) * 0.15)
+            if at and abs(at[0] - p.x) < b[3] + 40 and abs(at[1] - p.y) < 40:
+                bot.want_jump = True
+                return
+        if bot.skill < 0.65:
+            return  # barges straight on
+        for h in self.level["hammers"]:
+            for ahead in (0.15, 0.35):
+                hx, hy, _ = hammer_head(h, t + ahead)
+                if body_hits_circle(p.x + bot.dir * 45, p.y, hx, hy, HAMMER_R + 12):
+                    bot.dir, bot.want_jump = 0, False
+                    return
+
     def _bot_snowball(self, p: Player, bot: Bot, now: float, events: list) -> None:
         # duck an incoming snowball by jumping
         if bot.ground and bot.rng.random() < bot.skill * 0.25:
@@ -1654,8 +1953,11 @@ class Room:
                     bot.dir, bot.want_jump = 0, False
             if playing and self.mode == "snowball" and not p.out:
                 self._bot_snowball(p, bot, now, events)
+            if playing and self.mode == "race" and not p.out:
+                self._bot_race_dodge(p, bot, now)
             run = RUN * (1.15 if self.bomb == pid else STAR_SLOW if self.star_holder == pid else 1.0)
-            if bot.physics(dt, run, stunned, self.gone):
+            solid_not = set(self.gone) | self.fakes if self.fakes else self.gone
+            if bot.physics(dt, run, stunned, solid_not):
                 if (self.state == "playing" and self.mode in PIT_MODES
                         and not p.out and not p.falling):
                     self._fell(p, now, events)
@@ -1664,8 +1966,15 @@ class Room:
                     events.append({"t": "star", "holder": None, "x": self.star[0],
                                    "y": self.star[1], "dropped": pid})
                 p.falling = False
-                bot.place(*self.rng.choice(self.level["spawns"]))
+                bot.place(*self._respawn_point(p))
             p.x, p.y = bot.x, bot.y
+            if playing and self.mode == "race" and not p.out and now >= p.safe_until:
+                d = self.race_hazard(p.x, p.y, now - self.round_started)
+                if d is not None:  # whacked by a hammer or flattened by a boulder
+                    p.safe_until = now + 0.8
+                    p.last_bonked = now - (STUN_SECONDS - HAZARD_STUN)
+                    bot.knock(d * 650, -450)
+                    events.append({"t": "whack", "id": pid, "x": round(p.x), "y": round(p.y)})
             if playing and self.mode == "buttons":
                 for cid, (cx, cy) in list(self.coins.items()):
                     if abs(cx - p.x) < PW / 2 + 14 and abs(cy - p.y) < PH / 2 + 14:
@@ -1743,6 +2052,10 @@ class Room:
                 self._update_snowball(now, dt, events)
             elif self.mode == "paint":
                 self._update_paint(now, events)
+            elif self.mode == "race":
+                self._update_race(now, events)
+            elif self.mode == "tower":
+                self._update_tower(now, dt, events)
         self._update_bots(now, dt, events)
         if self.tick(now):
             events.append({"t": "state", "room": self.snapshot(now)})
@@ -1790,4 +2103,7 @@ class Room:
             "balls": [{"id": k, "x": round(b[0], 1), "y": round(b[1], 1), "vx": round(b[2]),
                        "vy": round(b[3]), "by": b[4]} for k, b in self.balls.items()],
             "paint": self.paint_state(),
+            "elapsed": round(t - self.round_started, 2) if self.state == "playing" else None,
+            "fakes": sorted(self.fakes),
+            "finishers": list(self.finishers),
         }

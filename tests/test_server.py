@@ -79,7 +79,7 @@ async def test_host_picks_mode_and_adds_bots(client):
     welcome = await a.receive_json()
     assert set(welcome["modes"]) == {"buttons", "potato", "crown", "rain", "color", "blocks",
                                      "star", "rope", "bumper", "crumble", "micro", "snowball",
-                                     "paint"}
+                                     "paint", "race", "tower"}
     assert set(welcome["arenas"]) == set(welcome["modes"])
     assert welcome["room"]["mode"] == "buttons"
 

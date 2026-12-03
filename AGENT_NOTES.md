@@ -23,7 +23,7 @@
 - Deployed under a path prefix (`/shared/apps/party-games/`): every URL in the client must be
   relative (WebSocket is `new URL("ws", location.href)`). Page needs the trailing slash.
 
-## Game modes (13) and arenas (run 34 rework)
+## Game modes (15) and arenas (run 34 rework, run 35 scrolling arenas)
 - Owner (run 34): games "all look and feel the same" -> every mode got its own arena in
   `game.py ARENAS` (keyed by mode, built by `_arena()`): platforms, spawns, spots (coins/star),
   `physics` multipliers (g, jump, run, accel, fric), `pads` (springs: x, y, w, launch speed),
@@ -41,6 +41,26 @@
   (Conveyor Factory), star (Moon Base: low gravity), rope (Jump Club), bumper (Sumo Ring),
   crumble = **Hex-A-Gone**, micro = **Micro Mayhem**, snowball = **Snowball Fight**,
   paint = **Paint Party**. Keys "color"/"crumble" were kept so all-time stats carry over.
+- Scrolling arenas (run 35): `width` > 960 (race) or `top` < 0 (tower: the level goes UP into
+  negative y, so every `y > H` fall check and confetti/debris culling still work). `loop()` draws
+  backdrop + tint + `drawDeco` in screen space, then `ctx.translate(-camX, -camY)` for the world,
+  then weather/HUD/`drawProgress` in screen space. `say()` clamps to `camX`; use `onScreen()` to
+  cull. `updateCamera` follows you (ghosts: the best player still going). retro.js caches
+  platform art per level at world size (`platsFor`); the retro backdrop gets `SOLID_FLOOR` in
+  scrolling arenas so its screen-space fire pit doesn't show (pits are drawn in world by `drawPits`).
+- Moving hazards are pure functions of the round clock: `hammer_head`/`boulder_at`/`lava_y` in
+  game.py = `hammerHead`/`boulderAt`/`lavaY` in main.js. Client clock = `roundClock()` from the
+  snapshot's `elapsed` (lobby: its own clock; the server only whacks bots while playing).
+  Humans get hit client-side (and send `whack` so others see it); bots in `_update_bots`.
+- Obstacle Dash (`race`): `_race_course()`. Tip Toe `tiptoe` pairs; `room.fakes` (one per pair,
+  sent in the snapshot) are non-solid for clients and bots (physics gets gone|fakes) but NOT
+  blocked in bot pathing, so bots get fooled. Reveal = server sees someone's feet cross the tile
+  top going down (`Player.prev_feet`). Checkpoints: client tracks `state.cp` for respawn; server
+  tracks `progress` for score. First finish cuts the clock to RACE_HURRY. Bots ~21-34 s.
+- Lava Tower (`tower`): `_lava_tower()` generated from a fixed seed (same every round). Score =
+  metres (platform y, 50 px) + `bonus` (summit order, lava KOs via `hit_by`). Ends when nobody is
+  still climbing. Out bots are placed on the summit; out humans respawn there. Bots fall out
+  around 35-45 s (stomps, crumbly ledges); a good bot summits ~50 s.
 - Adding a mode touches: `MODES` (+ `ELIMINATION`, + `PIT_MODES` if falling counts), `ARENAS`,
   `start_round`, `_reset_extras`, `update`, `snapshot`, `_bot_goal`; client `onMessage`,
   `applyRoom`, `hudText`, `scoreLabel`, `UNITS`, a draw function in `loop()`; README,
@@ -93,7 +113,7 @@
   — otherwise returning players would never see the new default).
 
 ## Testing
-- `python -m pytest` (72 tests). Bot-only sim of every mode (4 bots, a few seeds) is a quick
+- `python -m pytest` (86 tests; scrolling arenas in tests/test_scrolling.py). Bot-only sim of every mode (4 bots, a few seeds) is a quick
   balance/crash check: see the loop in `test_bots_play_every_mode_without_crashing`. A venv with playwright + chromium exists at `/data/tmp/venv`
   (outside the repo; may not survive). Fake webcam: chromium args
   `--use-fake-ui-for-media-stream --use-fake-device-for-media-stream`.
@@ -102,8 +122,8 @@
   shell, whose cmdline contains the same pattern: killing it aborts the command).
 
 ## Ideas not done
-- A Fall Guys style **race** (obstacle course wider/taller than the screen) needs a camera:
-  world drawing under ctx.translate, retro.js scene caches assume a 960x540 world.
+- More race courses / sections (the camera now exists): wind fans, moving platforms (would need
+  carrying in step() and Bot.physics), doors (needs solid walls: physics is one-way floors only).
 - A "🎲 random game" pick (Mario Party roulette); team 2v2 games; a board-game layer.
 - Scoreboard: results card could show the current game's board; weekly/monthly boards.
 - Theme-specific sound sets; retro sprites for pads/belts/snowballs (now simple rects).

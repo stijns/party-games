@@ -36,10 +36,15 @@ const state = {
   micro: null,          // micro mayhem: the current instruction
   verdict: null,        // micro mayhem: {pass:Set, fail:Set, born}
   paint: new Map(),     // paint party: platform index -> [owner id per cell]
+  cam: { x: 0, y: 0 },  // scrolling arenas (Obstacle Dash, Lava Tower): top-left of the view
+  cp: 0,                // obstacle dash: checkpoints I've passed (where I respawn)
   key: null,            // my all-time scoreboard key
   nextTick: 0, lastBeep: 0, lastCallBeep: 0,
   lastSend: 0,
 };
+
+// The camera (top-left of the view, in world pixels) while drawing the world.
+let camX = 0, camY = 0;
 
 // ---------------------------------------------------------------- sound
 // Every sound is synthesized with WebAudio, so there are no audio files.
@@ -450,6 +455,57 @@ function onMessage(m) {
       announce("⭐ STAR RUSH!", "Double points for the holder", "#ff8fc7");
       sfx("frenzy");
       break;
+    case "reveal": { // Obstacle Dash: someone dropped through a fake tile
+      state.room.fakes.delete(m.index);
+      state.room.gone.add(m.index);
+      const [x, y, w] = state.level.platforms[m.index];
+      for (let i = 0; i < Math.ceil(w / 20); i++) {
+        state.debris.push({ x: x + i * 20, y, vx: (Math.random() - 0.5) * 80, vy: Math.random() * -120,
+                            r: 0, vr: (Math.random() - 0.5) * 4, c: "#ff6b5b" });
+      }
+      popText(x + w / 2, y - 30, m.by === state.me ? "FAKE! 😱" : "FAKE!", "#ff6b5b");
+      sfx("dud");
+      break;
+    }
+    case "checkpoint": {
+      const p = state.players.get(m.id);
+      if (p) p.progress = m.n;
+      if (m.id === state.me) {
+        state.cp = Math.max(state.cp, m.n);
+        popText(state.local.x, state.local.y - 90, "🚩 CHECKPOINT", "#5fcf6b");
+        sfx("king");
+      }
+      renderStrip();
+      break;
+    }
+    case "finish": case "summit": {
+      const p = state.players.get(m.id);
+      if (p) {
+        p.done = m.place;
+        for (let i = 0; i < 2; i++) burst(p.x, p.y - 40, p.color);
+        popText(p.x, p.y - 110, `${ordinal(m.place + 1)}! +${m.pts}`, "#ffc94a");
+      }
+      const what = m.t === "finish" ? "🏁" : "🏔️";
+      if (m.id === state.me) {
+        announce(`${what} ${m.t === "finish" ? "FINISHED" : "SUMMIT"}! ${ordinal(m.place + 1)}`, `+${m.pts}`, "#ffc94a", 2);
+        sfx("win");
+      } else {
+        flashNotice(`${what} ${p?.name || "Someone"} ${m.t === "finish" ? "crossed the line" : "reached the top"} ${ordinal(m.place + 1)}!`);
+        sfx("star");
+      }
+      renderStrip();
+      break;
+    }
+    case "hurry":
+      state.room.endsAt = performance.now() + m.left * 1000;
+      announce(`⏱ ${m.left} SECONDS LEFT!`, "Someone finished — hurry!", "#ff8fc7", 1.8);
+      sfx("frenzy");
+      break;
+    case "whack": { // a hammer or boulder sent someone flying
+      const p = state.players.get(m.id);
+      if (p && m.id !== state.me) { p.squash = 1; popText(m.x, m.y - 70, "WHACK!", "#ff9f40"); burst(m.x, m.y - 20, "#ffffff"); }
+      break;
+    }
     case "rope":
       state.rope = { band: m.band, top: m.top, bottom: m.bottom, x: m.x, dir: m.dir, speed: m.speed };
       sfx("wave");
@@ -492,14 +548,18 @@ function onMessage(m) {
       setScores(m.scores);
       if (p) {
         p.out = m.out;
-        const who = m.by ? `${nameOf(m.by)} KO'd ${m.id === state.me ? "you" : p.name}!` : `${m.id === state.me ? "You" : p.name} fell in!`;
+        const lava = state.room.mode === "tower";
+        const who = m.by ? `${nameOf(m.by)} KO'd ${m.id === state.me ? "you" : p.name}!` : `${m.id === state.me ? "You" : p.name} ${lava ? "got toasted" : "fell in"}!`;
         flashNotice((modeInfo().icon || "") + " " + who);
-        popText(p.x, Math.min(p.y, H - 40) - 40, m.by ? "KO! +2" : m.out ? "OUT!" : "SPLAT!", "#ff6b5b");
+        popText(p.x, Math.min(p.y, H - 40) - 40, m.by ? `KO! +${m.pts || 2}` : lava ? "TOASTED!" : m.out ? "OUT!" : "SPLAT!", "#ff6b5b");
+        if (lava) for (let i = 0; i < 2; i++) burst(p.x, p.y, "#ff9f40");
       }
-      if (m.by === state.me) { sfx("steal"); announce("🥊 KO!", "+2", "#ffc94a", 1); }
+      if (m.by === state.me) { sfx("steal"); announce("🥊 KO!", `+${m.pts || 2}`, "#ffc94a", 1); }
       if (m.id === state.me) {
         shake(10); retro.glitch(250);
-        if (m.out) announce(state.room.mode === "bumper" ? "🥊 Knocked out!" : "😱 You fell!", "Watch the others as a ghost", "#ff6b5b");
+        if (m.out) announce(state.room.mode === "bumper" ? "🥊 Knocked out!" : state.room.mode === "tower" ? "🔥 Toasted!" : "😱 You fell!",
+                            "Watch the others as a ghost", "#ff6b5b");
+        if (state.room.mode === "tower") respawn(); // ghosts watch from the top
       }
       sfx("boom");
       renderStrip();
@@ -639,6 +699,8 @@ function applyRoom(room) {
                  revealEndsAt: performance.now() + (room.revealLeft || 0) * 1000,
                  called: !room.revealLeft,
                  cracks: new Map(Object.entries(room.cracks || {}).map(([i, lv]) => [Number(i), lv])),
+                 fakes: new Set(room.fakes || []),
+                 startedAt: room.elapsed != null ? performance.now() - room.elapsed * 1000 : null,
                  endsAt: performance.now() + room.timeLeft * 1000 };
   state.coins.clear();
   for (const c of room.coins) state.coins.set(c.id, { x: c.x, y: c.y, gold: c.gold, born: performance.now() });
@@ -656,11 +718,12 @@ function applyRoom(room) {
     const known = state.players.get(p.id);
     if (known) {
       if (ended) known.partyGain = (p.party || 0) - (known.party || 0);
-      Object.assign(known, { score: p.score, out: p.out, lives: p.lives, party: p.party });
+      Object.assign(known, { score: p.score, out: p.out, lives: p.lives, party: p.party, progress: p.progress, done: p.done });
     } else addPlayer(p);
   }
   if (moved && state.local && room.state !== "playing") respawn();
   if (room.state === "playing" && prev !== "playing") {
+    state.cp = 0;
     respawn();
     state.wave = null;
     state.zap = null;
@@ -680,6 +743,8 @@ function applyRoom(room) {
     sfx("win");
   }
 }
+
+const ordinal = (n) => n + (n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10 === 2 && n % 100 !== 12 ? "nd" : n % 10 === 3 && n % 100 !== 13 ? "rd" : "th");
 
 // Everyone tied on the best score (nobody, if nobody scored).
 function roundWinners() {
@@ -837,6 +902,12 @@ function scoreLabel(p) {
     return p.out ? `out · ${p.score}` : `${"❤️".repeat(Math.max(0, p.lives ?? 3))} · ${p.score}`;
   }
   if (mode === "paint" && state.room.state === "playing") return `🖌️ ${p.score} tiles`;
+  if (mode === "race" && state.room.state === "playing") {
+    return p.done != null ? `🏁 ${ordinal(p.done + 1)} · ${p.score}` : `🚩 ${p.progress || 0}/${state.level.checkpoints?.length || 3} · ${p.score}`;
+  }
+  if (mode === "tower" && state.room.state === "playing") {
+    return p.out ? `🔥 out · ${p.score}` : p.done != null ? `🏔️ ${ordinal(p.done + 1)} · ${p.score}` : `⬆️ ${p.score}`;
+  }
   if (mode === "star" && state.room.state === "playing" && state.room.starHolder === p.id) return `⭐ ${p.score} ← has it`;
   return `${modeInfo().icon} ${p.score}${party}`;
 }
@@ -845,7 +916,8 @@ const UNITS = { buttons: ["button", "buttons"], potato: ["blast survived", "blas
                 crown: ["crown second", "crown seconds"], rain: ["point", "points"],
                 color: ["point", "points"], blocks: ["point", "points"], star: ["point", "points"],
                 rope: ["point", "points"], bumper: ["point", "points"], crumble: ["point", "points"],
-                micro: ["point", "points"], snowball: ["hit", "hits"], paint: ["tile", "tiles"] };
+                micro: ["point", "points"], snowball: ["hit", "hits"], paint: ["tile", "tiles"],
+                race: ["point", "points"], tower: ["point", "points"] };
 
 // Host controls (game picker and bots) shown in the lobby and results cards.
 function hostControls(isHost) {
@@ -1070,9 +1142,55 @@ for (const b of document.querySelectorAll("#touch button")) {
 
 // ---------------------------------------------------------------- physics
 function respawn() {
-  const sp = state.level.spawns[Math.floor(Math.random() * state.level.spawns.length)];
-  Object.assign(state.local, { x: sp[0], y: sp[1], vx: 0, vy: 0, ground: false, stand: null });
+  const L = state.level, playing = state.room?.state === "playing";
+  let [x, y] = L.spawns[Math.floor(Math.random() * L.spawns.length)];
+  if (playing && state.room.mode === "race" && state.cp > 0 && L.checkpoints) { // back to your last flag
+    [, x, y] = L.checkpoints[state.cp - 1];
+    x += (Math.random() - 0.5) * 50;
+  } else if (state.room?.mode === "tower" && state.players.get(state.me)?.out && L.summit != null) {
+    const [px, py, pw] = L.platforms[L.summit]; // ghosts watch from the top
+    x = px + pw / 2 + (Math.random() - 0.5) * (pw - 60); y = py - PH / 2 - 2;
+  }
+  Object.assign(state.local, { x, y, vx: 0, vy: 0, ground: false, stand: null });
 }
+
+// Moving hazards are pure functions of the round clock (mirrors hammer_head, boulder_at
+// and lava_y in game.py), so everyone sees them in the same place without extra messages.
+function roundClock() {
+  const r = state.room;
+  return r?.state === "playing" && r.startedAt != null ? (performance.now() - r.startedAt) / 1000 : performance.now() / 1000;
+}
+function hammerHead([x, y, len, amp, period, phase], t) {
+  const w = (2 * Math.PI) / period, a = amp * Math.sin(w * t + phase);
+  return [x + len * Math.sin(a), y + len * Math.cos(a), amp * w * Math.cos(w * t + phase), a];
+}
+function boulderAt([x0, x1, ground, r, speed, period, phase], t) {
+  const d = ((((t + phase) % period) + period) % period) * speed;
+  if (d > Math.abs(x1 - x0)) return null;
+  return [x0 + Math.sign(x1 - x0) * d, ground - r, d / r];
+}
+function lavaY(lava, t) {
+  const s = Math.max(0, t - lava.grace);
+  return Math.max(lava.stop, lava.start - (lava.v0 * s + 0.5 * lava.acc * s * s));
+}
+const lavaNow = () => (state.level.lava ? (state.room.state === "playing" ? lavaY(state.level.lava, roundClock()) : state.level.lava.start) : Infinity);
+function hitsCircle(px, py, cx, cy, r) {
+  const nx = Math.max(px - PW / 2, Math.min(cx, px + PW / 2)), ny = Math.max(py - PH / 2, Math.min(cy, py + PH / 2));
+  return (nx - cx) ** 2 + (ny - cy) ** 2 < r * r;
+}
+// Obstacle Dash: the shove direction if a body at (x, y) touches a hammer or a boulder.
+function raceHazard(x, y, t) {
+  for (const h of state.level.hammers || []) {
+    const [hx, hy, swing] = hammerHead(h, t);
+    if (hitsCircle(x, y, hx, hy, HAMMER_R)) return Math.sign(swing) || (x > hx ? 1 : -1);
+  }
+  for (const b of state.level.boulders || []) {
+    const at = boulderAt(b, t);
+    if (at && hitsCircle(x, y, at[0], at[1], b[3])) return Math.sign(b[1] - b[0]);
+  }
+  return 0;
+}
+const HAMMER_R = 30;
 
 // Snowball Fight: throw the way you face (the server simulates the ball).
 let lastThrow = 0;
@@ -1116,7 +1234,7 @@ function step(dt) {
   const belt = b.ground && b.stand != null ? (L.belts || []).find(([i]) => i === b.stand)?.[1] || 0 : 0;
   b.x += (b.vx + belt) * dt;
   if (L.wrap) b.x = ((b.x % W) + W) % W;
-  else b.x = Math.max(PW / 2, Math.min(W - PW / 2, b.x));
+  else b.x = Math.max(PW / 2, Math.min((L.width || W) - PW / 2, b.x));
   // vertical with one-way-ish platforms (solid from above only)
   const prevBottom = b.y + PH / 2;
   b.y += b.vy * dt;
@@ -1131,6 +1249,7 @@ function step(dt) {
     } else {
       for (const [i, [px, py, pw]] of L.platforms.entries()) {
         if (state.room.gone.has(i)) continue; // fallen tiles / broken shelters
+        if (state.room.fakes.has(i)) continue; // Obstacle Dash: a fake tile (you drop right through)
         if (b.x + PW / 2 > px && b.x - PW / 2 < px + pw && prevBottom <= py + 1 && bottom >= py) {
           b.y = py - PH / 2; b.vy = 0; b.ground = true; b.stand = i;
         }
@@ -1139,10 +1258,32 @@ function step(dt) {
   }
   const playing = state.room.state === "playing";
   // In the pit games, fall a bit further so the server surely sees you go in.
-  if (b.y > H + (playing && PIT_MODES.includes(state.room.mode) ? 300 : 120)) respawn();
+  if (b.y > H + (playing && PIT_MODES.includes(state.room.mode) ? 300 : 120)) {
+    if (playing && state.room.mode === "race") { sfx("hit"); shake(6); flashNotice("🚩 Back to your last checkpoint"); }
+    respawn();
+  }
   if (playing && state.room.mode === "snowball" && state.keys.throw) throwBall();
 
   const meOut = !!state.players.get(state.me)?.out;
+  b.hazardCd = Math.max(0, (b.hazardCd || 0) - dt);
+  if (L.hammers && !meOut && b.hazardCd <= 0) { // Obstacle Dash: hammers and boulders (also in the lobby, to practise)
+    const d = raceHazard(b.x, b.y, roundClock());
+    if (d) {
+      Object.assign(b, { vx: d * 650, vy: -450, stun: 0.5, ground: false, hazardCd: 0.8 });
+      popText(b.x, b.y - 80, "WHACK!", "#ff9f40");
+      burst(b.x, b.y - 20, "#ffffff");
+      shake(10); retro.glitch(120); sfx("bonk");
+      if (playing) send({ t: "whack", x: Math.round(b.x), y: Math.round(b.y) });
+    }
+  }
+  if (playing && L.checkpoints && b.y < H) { // checkpoints you pass are where you come back
+    const n = L.checkpoints.filter(([cx]) => b.x >= cx).length;
+    if (n > state.cp) state.cp = n;
+  }
+  if (playing && L.lava && !meOut && b.y + PH / 2 > lavaNow() + 2) { // Lava Tower: you sink (the server calls it)
+    b.vy = Math.min(b.vy, 60); b.vx *= 0.85; b.jumpBuf = 0;
+    if (Math.random() < 0.3) burst(b.x, b.y, "#ff9f40");
+  }
   // buttons
   if (playing && state.room.mode === "buttons") {
     for (const [id, c] of state.coins) {
@@ -1289,8 +1430,9 @@ function tornRect(g, x, y, w, h, seed, jag = 3) {
 }
 
 let bgCache = null;
+const SOLID_FLOOR = [[0, 500, W, 40]]; // scrolling arenas: no fire pit in the (fixed) backdrop
 function drawBackground(t) {
-  if (T.pixel) { retro.drawBackground(ctx, t, W, H, state.level.platforms); return; }
+  if (T.pixel) { retro.drawBackground(ctx, t, W, H, scrolling() ? SOLID_FLOOR : state.level.platforms); return; }
   if (!bgCache) {
     bgCache = document.createElement("canvas");
     bgCache.width = W; bgCache.height = H;
@@ -1414,7 +1556,8 @@ function drawPlatforms(t) {
   ctx.save();
   if (gone.size) {
     ctx.beginPath();
-    ctx.rect(0, 0, W, H);
+    const L = state.level;
+    ctx.rect(-100, (L.top || 0) - 400, (L.width || W) + 200, H - (L.top || 0) + 500);
     // merge neighbouring gone tiles first: overlapping holes would cancel out under evenodd
     const runs = [...gone].map((i) => state.level.platforms[i]).sort((a, b) => a[1] - b[1] || a[0] - b[0]);
     const merged = [];
@@ -1515,6 +1658,7 @@ function drawRope(t, dt) {
 function drawPlatformArt(t) {
   if (T.pixel) { retro.drawPlatforms(ctx, t, W, H, state.level.platforms); return; }
   state.level.platforms.forEach(([x, y, w, h], i) => {
+    if (!onScreen(x, x + w, y - 20, y + h + 20)) return; // scrolling arenas: only what's in view
     const big = h > 30;
     ctx.save();
     ctx.translate(4, 6); tornRect(ctx, x, y, w, h, i * 13); ctx.fillStyle = "rgba(43,34,51,.3)"; ctx.fill();
@@ -1847,7 +1991,7 @@ const inkToWhite = (c) => (!c || c === "#2b2233" ? "#ffffff" : c);
 function say(text, x, y, px, color) {
   if (T.pixel) {
     const s = px >= 30 ? Math.round(px / 7) : 2, half = retro.textWidth(text, s) / 2;
-    retro.ptext(ctx, text, Math.max(half + 4, Math.min(W - half - 4, x)), y, { s, color: inkToWhite(color) });
+    retro.ptext(ctx, text, Math.max(camX + half + 4, Math.min(camX + W - half - 4, x)), y, { s, color: inkToWhite(color) });
     return;
   }
   ctx.save();
@@ -2043,17 +2187,17 @@ const HAZARDS = {
   void: ["#1a0b36", "#7d6bff", "#05010d"], slime: ["#4fdc4a", "#c8ff7a", "#0f4a12"],
 };
 function floorGaps() {
-  const L = state.level;
+  const L = state.level, right = L.width || W;
   if (L._gaps) return L._gaps;
   const floor = L.platforms.filter(([, y, , h]) => y + h >= H - 1).sort((a, b) => a[0] - b[0]);
   const gaps = [];
   let x0 = 0;
   for (const [x, , w] of floor) { if (x > x0) gaps.push([x0, x]); x0 = Math.max(x0, x + w); }
-  if (x0 < W) gaps.push([x0, W]);
+  if (x0 < right) gaps.push([x0, right]);
   return (L._gaps = gaps);
 }
 
-function drawArenaBack(t) {
+function drawArenaBack() {
   const L = state.level;
   if (L.hue) { // recolour the backdrop so every arena has its own mood
     ctx.save();
@@ -2063,10 +2207,16 @@ function drawArenaBack(t) {
     ctx.fillRect(0, 0, W, H);
     ctx.restore();
   }
+}
+
+// The pits between floor slabs (world coordinates: drawn under the camera).
+function drawPits(t) {
+  const L = state.level;
   const hz = HAZARDS[L.hazard];
-  if (!hz) return;
+  if (!hz || L.lava) return; // Lava Tower draws its own rising lava
   const snap = (v) => (T.pixel ? Math.round(v / 3) * 3 : v);
   for (const [a, b] of floorGaps()) {
+    if (b < camX - 20 || a > camX + W + 20) continue;
     ctx.save();
     const g = ctx.createLinearGradient(0, H - 70, 0, H);
     g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, hz[2]);
@@ -2193,6 +2343,41 @@ function drawDeco(t) {
       for (let j = 0; j < 6; j++) { const a = j + k; ctx.beginPath(); ctx.arc(x + Math.cos(a) * rr * 1.4, y + Math.sin(a) * rr * 1.4, rr * 0.22, 0, 7); ctx.fill(); }
       ctx.fillRect(x - 3, y, 6, rr + 30 * rand(k + 9));
     }
+  } else if (d === "stands") { // a cheering crowd in the grandstands, scrolling slower than the course
+    const off = -(state.cam.x * 0.35) % 240;
+    ctx.globalAlpha = px ? 0.5 : 0.45;
+    for (let row = 0; row < 4; row++) {
+      const y = 250 + row * 34;
+      ctx.fillStyle = px ? ["#1a0f2e", "#21123a", "#281646", "#2f1a52"][row] : ["#b9a48c", "#c9b49a", "#d9c4a8", "#e9d4b8"][row];
+      ctx.fillRect(0, y + 10, W, 34);
+      for (let x = off - 240 + row * 11; x < W + 20; x += 22) {
+        const k = Math.floor((x - off) / 22) + row * 7;
+        const jump = Math.max(0, Math.sin(t / 160 + k * 1.7)) * 6;
+        ctx.fillStyle = COLORS_SPLAT[((k % 6) + 6) % 6];
+        ctx.fillRect(sn(x), sn(y - jump), 12, 15);
+        ctx.fillStyle = px ? "#ffd3b0" : "#f3d3a4";
+        ctx.fillRect(sn(x + 1), sn(y - 10 - jump), 9, 9);
+      }
+    }
+    for (let x = off - 240; x < W + 240; x += 240) { // pennants on poles
+      ctx.fillStyle = px ? "#ffffff" : "#2b2233"; ctx.fillRect(sn(x + 120), 150, 3, 100);
+      ctx.fillStyle = T.confetti[Math.abs(Math.round(x / 240)) % T.confetti.length];
+      ctx.beginPath(); ctx.moveTo(x + 123, 152); ctx.lineTo(x + 165, 164 + Math.sin(t / 250 + x) * 4); ctx.lineTo(x + 123, 176); ctx.fill();
+    }
+  } else if (d === "shaft") { // a volcano shaft: rock walls with glowing magma veins, scrolling as you climb
+    const off = -(state.cam.y * 0.5);
+    for (const side of [0, 1]) {
+      for (let k = -1; k < 8; k++) {
+        const y = ((off % 90) + 90) % 90 + k * 90 - 90, seed = Math.floor((off - y) / 90) * 2 + side;
+        const w = 36 + rand(seed) * 40, x = side ? W - w : 0;
+        ctx.globalAlpha = px ? 0.85 : 0.6;
+        ctx.fillStyle = px ? "#1a0a14" : "#5d4a52";
+        ctx.fillRect(sn(x), sn(y), sn(w), 93);
+        ctx.globalAlpha = 0.35 + 0.3 * Math.sin(t / 400 + seed);
+        ctx.fillStyle = "#ff5a1f";
+        ctx.fillRect(sn(side ? x + 6 : x + w - 12), sn(y + 20 + rand(seed + 3) * 40), 6, sn(18 + rand(seed + 5) * 30));
+      }
+    }
   } else if (d === "clouds") { // dark storm clouds the pencils pour from
     ctx.globalAlpha = px ? 0.55 : 0.4; ctx.fillStyle = px ? "#1a0f2e" : "#5d5470";
     for (let k = 0; k < 6; k++) {
@@ -2244,6 +2429,237 @@ function drawArenaFront(t) {
     ctx.fillRect(0, 0, 6, H); ctx.fillRect(W - 6, 0, 6, H);
     ctx.restore();
   }
+}
+
+// ---------------------------------------------------------------- scrolling arenas
+// Obstacle Dash is five screens wide, Lava Tower six screens tall: the camera follows you
+// (or, once you're out, whoever is doing best).
+function scrolling() {
+  const L = state.level;
+  return !!L && ((L.width || W) > W || (L.top || 0) < 0);
+}
+const snapPx = (v) => (T.pixel ? Math.round(v / 3) * 3 : Math.round(v));
+function updateCamera(dt) {
+  const L = state.level, cam = state.cam;
+  if (!scrolling() || !state.local) { cam.x = cam.y = 0; return; }
+  let f = state.local;
+  if (state.room.state === "playing" && state.players.get(state.me)?.out) {
+    const alive = [...state.players.values()].filter((p) => !p.out);
+    const going = alive.filter((p) => p.done == null); // still climbing / racing
+    const pool = going.length ? going : alive;
+    if (pool.length) f = pool.reduce((a, b) => (L.lava ? (b.y < a.y ? b : a) : (b.x > a.x ? b : a)));
+  }
+  const tx = Math.max(0, Math.min((L.width || W) - W, f.x - W * 0.4));
+  const ty = Math.max(L.top || 0, Math.min(0, f.y - H * 0.62));
+  if (Math.abs(tx - cam.x) > W * 0.8 || Math.abs(ty - cam.y) > H * 0.8) { cam.x = tx; cam.y = ty; }
+  else {
+    const k = 1 - Math.pow(0.0004, dt);
+    cam.x += (tx - cam.x) * k; cam.y += (ty - cam.y) * k;
+  }
+}
+const onScreen = (x0, x1, y0 = -1e9, y1 = 1e9) => x1 > camX - 40 && x0 < camX + W + 40 && y1 > camY - 40 && y0 < camY + H + 40;
+
+// A little signboard on a post (world coordinates; y is where the post stands).
+function signboard(x, y, text, t) {
+  if (!onScreen(x - 200, x + 200, y - 120, y)) return;
+  ctx.save();
+  const sway = T.pixel ? 0 : Math.sin(t / 900 + x) * 0.02;
+  ctx.translate(x, y); ctx.rotate(sway);
+  ctx.fillStyle = INK(); ctx.fillRect(-4, -150, 8, 150);
+  ctx.fillStyle = T.pixel ? "#4a3a6a" : "#c7965f"; ctx.fillRect(-2, -148, 4, 148);
+  ctx.font = "bold 15px Trebuchet MS, sans-serif";
+  const tw = T.pixel ? retro.textWidth(text, 2) + 16 : ctx.measureText(text).width + 22;
+  ctx.fillStyle = INK(); ctx.fillRect(snapPx(-tw / 2 - 3), -183, snapPx(tw + 6), 36);
+  ctx.fillStyle = T.pixel ? "#1d0744" : "#fffaf0"; ctx.fillRect(snapPx(-tw / 2), -180, snapPx(tw), 30);
+  ctx.restore();
+  say(text, x, y - 159, 15, T.pixel ? retro.NEON.yellow : "#2b2233");
+}
+
+// Flags, signs and the finish arch (Obstacle Dash); cracked ledges, height marks and the
+// summit (Lava Tower).
+function drawCourse(t) {
+  const L = state.level, playing = state.room.state === "playing";
+  for (const [x, y, text] of L.signs || []) signboard(x, y, text, t);
+  (L.checkpoints || []).forEach(([cx], n) => {
+    if (!onScreen(cx - 60, cx + 60)) return;
+    const got = playing && state.cp > n;
+    ctx.save();
+    ctx.fillStyle = INK(); ctx.fillRect(snapPx(cx - 3), 360, 6, 140);
+    const wave = T.pixel ? 0 : Math.sin(t / 200) * 4;
+    ctx.fillStyle = got ? (T.pixel ? retro.NEON.lime : "#5fcf6b") : (T.pixel ? retro.NEON.pink : "#ff6b5b");
+    ctx.beginPath(); ctx.moveTo(cx + 3, 362); ctx.lineTo(cx + 52, 378 + wave); ctx.lineTo(cx + 3, 396); ctx.fill();
+    ctx.restore();
+    say(got ? "✔" : String(n + 1), cx + 20, 386, 14, T.pixel ? "#ffffff" : "#2b2233");
+  });
+  if (L.finish != null && onScreen(L.finish - 100, L.width)) {
+    const fx = L.finish, top = 290;
+    ctx.save();
+    for (const px of [fx - 8, L.width - 30]) { ctx.fillStyle = INK(); ctx.fillRect(px - 2, top, 12, 210); ctx.fillStyle = "#ffffff"; ctx.fillRect(px, top, 8, 210); }
+    const sq = 12; // checkered banner and finish line
+    for (let x = fx - 8, i = 0; x < L.width - 22; x += sq, i++) {
+      for (let r = 0; r < 3; r++) { ctx.fillStyle = (i + r) % 2 ? "#ffffff" : INK(); ctx.fillRect(x, top - 36 + r * sq, sq, sq); }
+    }
+    for (let y = top, r = 0; y < 500; y += sq, r++) { ctx.fillStyle = r % 2 ? "#ffffff" : INK(); ctx.fillRect(fx - 8, y, 8, sq); }
+    ctx.restore();
+    say("FINISH", (fx + L.width - 30) / 2, top - 46, 26, T.pixel ? retro.NEON.yellow : "#2b2233");
+    ctx.save(); ctx.translate((fx + L.width) / 2, 400 + Math.sin(t / 300) * 6); drawCrownShape(); ctx.restore();
+  }
+  if (L.crumbly) { // cracked ledges: a zig-zag crack so you know they won't hold
+    ctx.save();
+    ctx.strokeStyle = T.pixel ? "#ffb13d" : "rgba(43,34,51,.7)"; ctx.lineWidth = T.pixel ? 3 : 2;
+    for (const i of L.crumbly) {
+      if (state.room.gone.has(i)) continue;
+      const [x, y, w] = L.platforms[i];
+      if (!onScreen(x, x + w, y - 10, y + 30)) continue;
+      ctx.beginPath();
+      for (let k = 0; k <= 6; k++) ctx.lineTo(x + 10 + (k * (w - 20)) / 6, y + 6 + (k % 2 ? 8 : 0));
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  if (L.summit != null) {
+    for (let m = 10; m * 50 < 500 - L.platforms[L.summit][1]; m += 10) { // height marks
+      const y = 500 - m * 50;
+      if (!onScreen(0, 80, y - 20, y + 20)) continue;
+      ctx.save(); ctx.globalAlpha = 0.6; ctx.fillStyle = T.pixel ? retro.NEON.cyan : "#2b2233";
+      ctx.fillRect(0, y, 26, 3); ctx.fillRect(W - 26, y, 26, 3); ctx.restore();
+      say(`${m} m`, 46, y + 6, 14, T.pixel ? retro.NEON.cyan : "#2b2233");
+    }
+    const [sx, sy, sw] = L.platforms[L.summit];
+    if (onScreen(sx, sx + sw, sy - 200, sy + 40)) {
+      ctx.save();
+      ctx.fillStyle = INK(); ctx.fillRect(sx + sw / 2 - 3, sy - 130, 6, 130);
+      ctx.fillStyle = T.pixel ? retro.NEON.yellow : "#ffc94a";
+      ctx.beginPath(); ctx.moveTo(sx + sw / 2 + 3, sy - 128); ctx.lineTo(sx + sw / 2 + 60, sy - 112 + (T.pixel ? 0 : Math.sin(t / 200) * 4)); ctx.lineTo(sx + sw / 2 + 3, sy - 96); ctx.fill();
+      ctx.restore();
+      say("🏔️ SUMMIT", sx + sw / 2, sy - 140, 18, T.pixel ? "#ffffff" : "#2b2233");
+    }
+  }
+}
+
+// Obstacle Dash: swinging hammers (a spiked wrecking ball in Pixel Riot) and rolling boulders.
+function drawHazards(t) {
+  const L = state.level;
+  if (!L.hammers && !L.boulders) return;
+  const clock = roundClock();
+  for (const h of L.hammers || []) {
+    const [px, py, len] = h;
+    if (!onScreen(px - len, px + len)) continue;
+    const [hx, hy, , a] = hammerHead(h, clock);
+    ctx.save();
+    ctx.fillStyle = INK(); ctx.fillRect(px - 26, py - 14, 52, 14); // the beam it hangs from
+    ctx.fillStyle = T.pixel ? "#4a4560" : "#8a6a4a"; ctx.fillRect(px - 22, py - 11, 44, 8);
+    ctx.strokeStyle = INK(); ctx.lineWidth = 8; // the chain
+    ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(hx, hy); ctx.stroke();
+    const links = Math.floor(len / 9);
+    for (let k = 0; k < links; k++) {
+      const q = k / links, cx = px + (hx - px) * q, cy = py + (hy - py) * q;
+      ctx.fillStyle = k % 2 ? (T.pixel ? "#8b86a3" : "#7b6f86") : (T.pixel ? "#4a4560" : "#b9b4c4");
+      ctx.fillRect(snapPx(cx - 3), snapPx(cy - 3), 6, 6);
+    }
+    if (T.pixel) { // spiked ball
+      const x = snapPx(hx), y = snapPx(hy);
+      ctx.fillStyle = retro.NEON.red;
+      for (let k = 0; k < 8; k++) { const sa = k * Math.PI / 4 + a; ctx.fillRect(snapPx(x + Math.cos(sa) * 33) - 3, snapPx(y + Math.sin(sa) * 33) - 3, 6, 6); }
+      ctx.fillStyle = K_INK; ctx.fillRect(x - 27, y - 21, 54, 42); ctx.fillRect(x - 21, y - 27, 42, 54);
+      ctx.fillStyle = "#5a5470"; ctx.fillRect(x - 24, y - 18, 48, 36); ctx.fillRect(x - 18, y - 24, 36, 48);
+      ctx.fillStyle = "#8b86a3"; ctx.fillRect(x - 15, y - 18, 12, 9);
+      ctx.fillStyle = retro.NEON.red; ctx.fillRect(x - 6, y - 3, 12, 6);
+    } else { // a big striped mallet
+      const [main, stripe] = T.rope;
+      ctx.translate(hx, hy); ctx.rotate(-a);
+      paperBlob(() => { ctx.beginPath(); ctx.rect(-38, -24, 76, 48); }, main, 2.5);
+      ctx.fillStyle = stripe;
+      for (const sx of [-26, -6, 14]) ctx.fillRect(sx, -24, 9, 48);
+      ctx.fillStyle = "rgba(43,34,51,.25)"; ctx.fillRect(-38, 12, 76, 12);
+    }
+    ctx.restore();
+  }
+  for (const b of L.boulders || []) {
+    const at = boulderAt(b, clock);
+    if (!at || !onScreen(at[0] - 40, at[0] + 40)) continue;
+    const [x, y, roll] = at, r = b[3];
+    ctx.save();
+    if (T.pixel) {
+      const sx = snapPx(x), sy = snapPx(y);
+      ctx.fillStyle = K_INK; ctx.fillRect(sx - r, sy - r + 6, 2 * r, 2 * r - 12); ctx.fillRect(sx - r + 6, sy - r, 2 * r - 12, 2 * r);
+      ctx.fillStyle = "#7a5a3a"; ctx.fillRect(sx - r + 3, sy - r + 9, 2 * r - 6, 2 * r - 18); ctx.fillRect(sx - r + 9, sy - r + 3, 2 * r - 18, 2 * r - 6);
+      ctx.fillStyle = "#a8805a";
+      for (let k = 0; k < 3; k++) { const ka = -roll + k * 2.1; ctx.fillRect(snapPx(sx + Math.cos(ka) * r * 0.5) - 3, snapPx(sy + Math.sin(ka) * r * 0.5) - 3, 6, 6); }
+    } else {
+      ctx.translate(x, y); ctx.rotate(-roll);
+      paperBlob(() => { ctx.beginPath(); ctx.arc(0, 0, r, 0, 7); }, "#a08a72", 2.5);
+      ctx.strokeStyle = "rgba(43,34,51,.55)"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(-r * 0.6, -r * 0.2); ctx.lineTo(0, r * 0.1); ctx.lineTo(r * 0.4, -r * 0.5); ctx.stroke();
+      ctx.beginPath(); ctx.arc(r * 0.2, r * 0.45, r * 0.15, 0, 7); ctx.stroke();
+    }
+    ctx.restore();
+    if (Math.random() < 0.12) state.debris.push({ x: x + r * 0.6, y: y + r - 8, vx: 40, vy: -120, r: 0, vr: 2, c: T.pixel ? "#7a5a3a" : "#c7965f" });
+  }
+}
+
+// Lava Tower: the rising lava, in front of anything it has swallowed.
+function drawLava(t) {
+  const L = state.level;
+  if (!L.lava) return;
+  const y = lavaNow(), bottom = camY + H + 20;
+  if (y > bottom) return;
+  const [hot, glint, deep] = HAZARDS.lava;
+  ctx.save();
+  const g = ctx.createLinearGradient(0, y - 160, 0, y);
+  g.addColorStop(0, "rgba(255,90,31,0)"); g.addColorStop(1, "rgba(255,90,31,.45)");
+  ctx.fillStyle = g; ctx.fillRect(0, y - 160, W, 160);
+  ctx.fillStyle = hot;
+  ctx.beginPath(); ctx.moveTo(0, bottom);
+  for (let x = 0; x <= W; x += T.pixel ? 6 : 8) ctx.lineTo(x, snapPx(y + Math.sin(x / 30 + t / 300) * 6 + Math.sin(x / 11 - t / 170) * 3));
+  ctx.lineTo(W, bottom); ctx.closePath(); ctx.fill();
+  const deepG = ctx.createLinearGradient(0, y, 0, y + 200);
+  deepG.addColorStop(0, "rgba(0,0,0,0)"); deepG.addColorStop(1, deep);
+  ctx.fillStyle = deepG; ctx.fillRect(0, y + 14, W, Math.max(0, bottom - y - 14));
+  ctx.fillStyle = glint;
+  for (let x = 14; x < W; x += 41) { // bubbles popping
+    const k = (t / 800 + rand(x) * 5) % 1;
+    ctx.globalAlpha = 1 - k;
+    ctx.fillRect(snapPx(x + Math.sin(t / 300 + x) * 5), snapPx(y + 4 - k * 34), T.pixel ? 6 : 5, T.pixel ? 6 : 5);
+  }
+  ctx.restore();
+}
+
+// Top-of-screen course map (Obstacle Dash) or a height meter with the lava (Lava Tower).
+function drawProgress(t) {
+  const L = state.level;
+  if (!scrolling()) return;
+  const players = [...state.players.values()];
+  ctx.save();
+  if (L.finish != null) {
+    const x0 = 230, x1 = 730, y = 50, map = (x) => x0 + (x1 - x0) * Math.max(0, Math.min(1, x / L.finish));
+    if (state.room.state !== "playing") { ctx.restore(); return; }
+    ctx.fillStyle = INK(); ctx.fillRect(x0 - 4, y - 4, x1 - x0 + 8, 10);
+    ctx.fillStyle = T.pixel ? "#3a3350" : "#fffaf0"; ctx.fillRect(x0, y - 1, x1 - x0, 4);
+    for (const [cx] of L.checkpoints || []) { ctx.fillStyle = T.pixel ? retro.NEON.lime : "#5fcf6b"; ctx.fillRect(snapPx(map(cx)) - 2, y - 9, 4, 14); }
+    say("🏁", x1 + 18, y + 8, 18, "#ffffff");
+    for (const p of players.sort((a, b) => (a.id === state.me) - (b.id === state.me))) {
+      const px = snapPx(map(p.x)), me = p.id === state.me, s = me ? 9 : 6;
+      ctx.fillStyle = INK(); ctx.fillRect(px - s - 2, y + 1 - s - 2, 2 * s + 4, 2 * s + 4);
+      ctx.fillStyle = p.color; ctx.fillRect(px - s, y + 1 - s, 2 * s, 2 * s);
+      if (me) say("YOU", px, y + 30, 12, "#ffffff");
+    }
+  } else if (L.lava && L.summit != null) {
+    const top = L.platforms[L.summit][1], y0 = 470, y1 = 90, x = W - 24;
+    const map = (wy) => y0 + (y1 - y0) * Math.max(0, Math.min(1, (500 - wy) / (500 - top)));
+    ctx.fillStyle = INK(); ctx.fillRect(x - 6, y1 - 4, 12, y0 - y1 + 8);
+    ctx.fillStyle = T.pixel ? "#3a3350" : "#fffaf0"; ctx.fillRect(x - 2, y1, 4, y0 - y1);
+    const ly = map(lavaNow());
+    ctx.fillStyle = HAZARDS.lava[0]; ctx.fillRect(x - 4, snapPx(ly), 8, Math.max(0, y0 - ly + 2));
+    say("🏔️", x - 4, y1 - 10, 16, "#ffffff");
+    for (const p of players.sort((a, b) => (a.id === state.me) - (b.id === state.me))) {
+      if (p.out && state.room.state === "playing") continue;
+      const py = snapPx(map(p.y + PH / 2)), me = p.id === state.me, s = me ? 8 : 5;
+      ctx.fillStyle = INK(); ctx.fillRect(x - 16 - s - 2, py - s - 2, 2 * s + 4, 2 * s + 4);
+      ctx.fillStyle = p.color; ctx.fillRect(x - 16 - s, py - s, 2 * s, 2 * s);
+    }
+  }
+  ctx.restore();
 }
 
 // ---------------------------------------------------------------- micro mayhem
@@ -2458,7 +2874,7 @@ function burst(x, y, color, spread = 0) {
   const n = spread ? 1 : 14;
   for (let i = 0; i < n; i++) {
     state.confetti.push({
-      x: spread ? Math.random() * W : x, y: spread ? -10 - Math.random() * 200 : y,
+      x: spread ? state.cam.x + Math.random() * W : x, y: spread ? state.cam.y - 10 - Math.random() * 200 : y,
       vx: (Math.random() - 0.5) * (spread ? 80 : 360), vy: spread ? Math.random() * 60 : -Math.random() * 380,
       r: Math.random() * 6, vr: (Math.random() - 0.5) * 12,
       c: color && Math.random() < 0.5 ? color : cols[i % cols.length], life: spread ? 5 : 1.2,
@@ -2518,6 +2934,17 @@ function hudText(left) {
       return `${clock} — ⚡ ${state.micro ? (MICRO_TEXT[state.micro.kind] || ["?"])[0] : "get ready…"} ${alive} left`;
     case "snowball":
       return `${clock} — ❄️ F / J to throw · platforms are cover`;
+    case "race": {
+      if (me?.done != null) return `${clock} — 🏁 You finished ${ordinal(me.done + 1)}! Cheer the others on`;
+      const n = state.level.checkpoints?.length || 3;
+      return `${clock} — 🏁 run to the finish! 🚩 ${state.cp}/${n} · ${alive} racing`;
+    }
+    case "tower": {
+      if (me?.out) return `🔥 You're toast — ${alive} left`;
+      if (me?.done != null) return `${clock} — 🏔️ You made it to the top!`;
+      const gap = Math.max(0, Math.round((lavaNow() - (state.local.y + PH / 2)) / 50));
+      return `${clock} — 🌋 climb! The lava is ${gap} m below you`;
+    }
     case "paint": {
       const mine = me?.score || 0;
       return `${clock} — 🖌️ paint the tiles! You own ${mine}`;
@@ -2581,12 +3008,23 @@ function loop(t) {
     ctx.translate((Math.random() - 0.5) * state.shake, (Math.random() - 0.5) * state.shake);
     state.shake *= Math.pow(0.002, dt);
   } else state.shake = 0;
+  updateCamera(dt);
   drawBackground(t);
+  if (state.cam.y < 0) { // the sky darkens as you climb out of the volcano
+    ctx.fillStyle = `rgba(6,2,26,${Math.min(0.55, -state.cam.y / 4000)})`;
+    ctx.fillRect(0, 0, W, H);
+  }
   drawArenaBack(t);
   drawDeco(t);
+  // the world scrolls under the camera in Obstacle Dash and Lava Tower
+  ctx.save();
+  camX = snapPx(state.cam.x); camY = snapPx(state.cam.y);
+  ctx.translate(-camX, -camY);
+  drawPits(t);
   drawWave(t);
   drawHill(t);
   drawPlatforms(t);
+  drawCourse(t);
   drawArenaFront(t);
   drawDebris(dt);
   drawPanels(t);
@@ -2600,12 +3038,17 @@ function loop(t) {
   drawBalls(t, dt);
   drawDrops(dt);
   drawRope(t, dt);
+  drawHazards(t);
+  drawLava(t);
   drawBooms(t);
-  drawWeather(t, dt);
   drawConfetti(dt);
   drawPops(t);
   ctx.restore();
+  camX = camY = 0;
+  drawWeather(t, dt);
+  ctx.restore();
   drawHud(t);
+  drawProgress(t);
   drawCallTimer(t);
   drawMicro(t);
   drawBanner(t);
