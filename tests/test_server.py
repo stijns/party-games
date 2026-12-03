@@ -183,6 +183,15 @@ async def test_all_time_scoreboard_across_rooms_and_restarts(aiohttp_client, tmp
     assert top[0]["key"] == keys["ann"] and top[0]["stars"] == 6 and top[0]["wins"] == 2
     assert top[1]["stars"] == 4 and top[1]["wins"] == 0 and top[1]["podiums"] == 2
     assert top[0]["fav"] == "buttons"
+    assert board["modes"]["buttons"]["name"] == "Button Snatch"
+
+    # per-game boards: wins, then best score, only for people who played that game
+    per = await (await client.get("/scoreboard?mode=buttons")).json()
+    assert per["mode"] == "buttons" and per["players"] == 2
+    assert [(r["name"], r["wins"], r["best"], r["played"]) for r in per["top"]] == [
+        ("Ann", 2, 5, 2), ("Bob", 0, 2, 2)]
+    assert (await (await client.get("/scoreboard?mode=rope")).json())["top"] == []
+    assert (await client.get("/scoreboard?mode=nope")).status == 400
 
     # it's on disk: a fresh server (a redeploy) still has it
     again = await aiohttp_client(make_app(tmp_path))

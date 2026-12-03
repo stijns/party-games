@@ -858,25 +858,32 @@ function renderOverlay() {
 
 // ---------------------------------------------------------------- all-time scoreboard
 // Shared by every room and kept on the server across deploys (see scoreboard.py).
-state.board = null;
-async function loadBoard() {
+state.board = null;       // the overall board (also used by the results card)
+state.boardMode = "";     // lobby page tab: "" = overall, else a mode key
+async function loadBoard(mode = "") {
   try {
-    const res = await fetch("scoreboard", { cache: "no-store" });
-    if (res.ok) state.board = await res.json();
-  } catch { /* offline: keep the last one */ }
-  return state.board;
+    const res = await fetch(mode ? `scoreboard?mode=${encodeURIComponent(mode)}` : "scoreboard",
+                            { cache: "no-store" });
+    if (!res.ok) return null;
+    const board = await res.json();
+    if (!mode) state.board = board;
+    return board;
+  } catch { return mode ? null : state.board; /* offline: keep the last one */ }
 }
 
 // Top `limit` players, plus your own row if you're further down.
-function fillBoard(ol, limit) {
+// A per-game board (board.mode set) shows wins and best score in that game.
+function fillBoard(ol, limit, board = state.board) {
   if (!ol) return;
   ol.textContent = "";
-  const rows = state.board?.top || [];
+  const rows = board?.top || [];
   const mine = state.key || localStorage.getItem("pp-key");
+  const modes = board?.modes || state.modes;
   if (!rows.length) {
     const li = document.createElement("li");
     li.className = "empty";
-    li.textContent = state.board ? "No rounds yet. Play one with a friend or a bot!" : "…";
+    li.textContent = !board ? "…" : board.mode
+      ? "Nobody has played this one yet." : "No rounds yet. Play one with a friend or a bot!";
     ol.append(li);
     return;
   }
@@ -885,17 +892,50 @@ function fillBoard(ol, limit) {
     const li = document.createElement("li");
     li.value = i + 1;
     li.classList.toggle("me", r.key === mine);
-    const fav = r.fav && state.modes[r.fav] ? ` ${state.modes[r.fav].icon}` : "";
-    li.textContent = `${r.name}${r.tag ? ` #${r.tag}` : ""} — ${r.stars} ⭐ · ${r.wins} 🏆${fav}`;
-    li.title = `${r.rounds} rounds · ${r.wins} wins · ${r.podiums} podiums`;
+    const who = `${r.name}${r.tag ? ` #${r.tag}` : ""}`;
+    if (board.mode) {
+      const [one, many] = UNITS[board.mode] || ["point", "points"];
+      li.textContent = `${who} — ${r.wins} 🏆 · best ${r.best} ${r.best === 1 ? one : many}`;
+      li.title = r.played ? `${r.played} round${r.played === 1 ? "" : "s"} of ${modes[board.mode]?.name || board.mode}` : "";
+    } else {
+      const fav = r.fav && modes[r.fav] ? ` ${modes[r.fav].icon}` : "";
+      li.textContent = `${who} — ${r.stars} ⭐ · ${r.wins} 🏆${fav}`;
+      li.title = `${r.rounds} rounds · ${r.wins} wins · ${r.podiums} podiums`;
+    }
     ol.append(li);
   });
 }
 
+// Tabs above the lobby board: overall, then one per game.
+function boardTabs(modes) {
+  const box = $("board-tabs");
+  if (!box || box.childElementCount || !modes) return;
+  const tabs = [["", "All", "All games"], ...Object.entries(modes).map(([k, m]) => [k, m.icon, m.name])];
+  for (const [key, icon, name] of tabs) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn small ghost";
+    b.dataset.mode = key;
+    b.textContent = icon;
+    b.title = name;
+    b.setAttribute("aria-label", name);
+    b.addEventListener("click", () => { state.boardMode = key; showLobbyBoard(); });
+    box.append(b);
+  }
+}
+
 async function showLobbyBoard() {
-  await loadBoard();
-  fillBoard($("board-list"), 10);
-  if (state.board) $("board-meta").textContent = `${state.board.rounds} round${state.board.rounds === 1 ? "" : "s"} · ${state.board.players} player${state.board.players === 1 ? "" : "s"}`;
+  const mode = state.boardMode;
+  const board = await loadBoard(mode);
+  if (mode !== state.boardMode) return;  // another tab was clicked meanwhile
+  boardTabs(board?.modes || state.board?.modes);
+  for (const b of $("board-tabs")?.children || []) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
+  fillBoard($("board-list"), 10, board);
+  if (!board) return;
+  const name = mode ? board.modes?.[mode]?.name : "";
+  $("board-meta").textContent = mode
+    ? `${name}: ranked by wins, then best score · ${board.players} player${board.players === 1 ? "" : "s"}`
+    : `${board.rounds} round${board.rounds === 1 ? "" : "s"} · ${board.players} player${board.players === 1 ? "" : "s"}`;
 }
 showLobbyBoard();
 

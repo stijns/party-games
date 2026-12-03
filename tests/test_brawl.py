@@ -156,3 +156,15 @@ def test_broken_scoreboard_file_is_kept_aside(tmp_path):
     assert board.players == {}
     assert list(tmp_path.glob("s.broken-*"))
     assert player_key("uid:x", "Ann ") == player_key("uid:x", "ann")
+
+
+def test_per_game_board_handles_old_entries(tmp_path):
+    board = Scoreboard(tmp_path / "s.json")
+    # an entry from before per-game round counts were kept
+    board.players["old"] = {"name": "Old", "stars": 9, "wins": 1, "podiums": 1, "rounds": 3,
+                            "modes": {"rain": 1}, "best": {"rain": 40}}
+    board.record("rain", [{"key": "new", "name": "New", "score": 50, "place": 0, "party": 3}])
+    rows = board.top(mode="rain")["top"]
+    assert [(r["name"], r["wins"], r["best"], r["played"]) for r in rows] == [
+        ("New", 1, 50, 1), ("Old", 1, 40, None)]
+    assert board.top(mode="crown")["top"] == []

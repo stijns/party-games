@@ -283,4 +283,8 @@ body[data-theme="retro"] .touch button { border-radius: 0; background: #0b0220; 
 .board ol { margin: 0; padding-left: 2.2em; font-size: 1.05rem; line-height: 1.5; }
 .board li.me, .tables li.me { font-weight: bold; text-decoration: underline wavy var(--coral); }
 li.empty { list-style: none; opacity: .7; }
+.board-tabs { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
+.board-tabs .btn { min-width: 0; padding: 2px 5px; font-size: .95rem; box-shadow: none; }
+.board-tabs .btn[aria-pressed="true"] { outline: 3px solid var(--coral); outline-offset: 1px; }
+body[data-theme="retro"] .board-tabs .btn[aria-pressed="true"] { outline-color: var(--mustard); }
 body[data-theme="retro"] .board li.me { text-decoration-color: var(--mustard); }

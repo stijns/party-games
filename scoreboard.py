@@ -86,6 +86,8 @@ class Scoreboard:
             if place is not None and place < 3:
                 e["podiums"] += 1
             e["best"][mode] = max(e["best"].get(mode, 0), r["score"])
+            played = e.setdefault("played", {})
+            played[mode] = played.get(mode, 0) + 1
         self.save()
 
     def save(self) -> None:
@@ -97,13 +99,13 @@ class Scoreboard:
         except OSError:
             log.exception("could not save the scoreboard to %s", self.path)
 
-    def top(self, limit: int = 50) -> dict:
+    def top(self, limit: int = 50, mode: str | None = None) -> dict:
+        if mode:
+            return self._top_mode(limit, mode)
         ranked = sorted(self.players.items(),
                         key=lambda kv: (-kv[1]["stars"], -kv[1]["wins"], kv[1]["rounds"],
                                         kv[1]["name"].lower()))
-        names: dict[str, int] = {}
-        for _, e in ranked:
-            names[e["name"].lower()] = names.get(e["name"].lower(), 0) + 1
+        names = self._name_counts()
         rows = []
         for key, e in ranked[:limit]:
             fav = max(e["modes"].items(), key=lambda kv: kv[1])[0] if e["modes"] else None
@@ -112,3 +114,25 @@ class Scoreboard:
                          # two different people with the same name get a short tag
                          "tag": key[:4] if names[e["name"].lower()] > 1 else None})
         return {"rounds": self.rounds, "players": len(self.players), "top": rows}
+
+    def _name_counts(self) -> dict[str, int]:
+        names: dict[str, int] = {}
+        for e in self.players.values():
+            names[e["name"].lower()] = names.get(e["name"].lower(), 0) + 1
+        return names
+
+    def _top_mode(self, limit: int, mode: str) -> dict:
+        """One game's board: wins in that game, then best score. Only players who played it.
+
+        Entries written before per-game round counts existed have `best` but no `played`;
+        they show up with played = None.
+        """
+        ranked = sorted(((k, e) for k, e in self.players.items() if mode in e["best"]),
+                        key=lambda kv: (-kv[1]["modes"].get(mode, 0), -kv[1]["best"][mode],
+                                        kv[1]["name"].lower()))
+        names = self._name_counts()
+        rows = [{"key": key, "name": e["name"], "wins": e["modes"].get(mode, 0),
+                 "best": e["best"][mode], "played": e.get("played", {}).get(mode),
+                 "tag": key[:4] if names[e["name"].lower()] > 1 else None}
+                for key, e in ranked[:limit]]
+        return {"mode": mode, "rounds": self.rounds, "players": len(ranked), "top": rows}

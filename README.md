@@ -42,14 +42,17 @@ feels like you're playing in the same room.
     someone bumps you both apart. Knock a rival into the pit within 4 s of shoving them
     for +2; jump in by yourself and lose 1. The last 20 s are **Sudden Death**: fall and
     you're out.
-  - 🧱 **Crumble**: a platform cracks as soon as someone stands on it and falls 1.4 s later
-    (the floor holds 2.4 s), then comes back after 5 s. Fall in the pit and you're out.
+  - 🧱 **Crumble**: platforms crack while someone stands on them and fall after 1.8 s of
+    standing time in total (the floor holds 2.8 s); an empty cracked platform slowly mends,
+    and fallen ones come back after 4 s. Fall in the pit and you're out.
     +1 per second alive, +3 for the last one standing.
 - Land on heads to stun people and **knock them back** in every game. Knocked-out players watch as ghosts.
 - **Party standings**: 1st/2nd/3rd place in a round earn 3/2/1 ⭐, and the stars add up
   over the session. The results card shows the round and the overall standings.
 - **All-time scoreboard**: every round in every room adds to a shared, permanent board
-  (⭐ party points, wins, podiums), shown on the front page and on the results card. It's
+  (⭐ party points, wins, podiums), shown on the front page and on the results card.
+  The front page also has a board per game (tabs with the game icons): wins in that game,
+  then best score. It's
   stored in `$DATA_DIR/scoreboard.json` (default `./data/`, git-ignored), so it survives
   deploys. A player is their **name + an account id**: the signed-in account if the proxy
   passes one on (`X-Forwarded-Email` and similar headers, see `scoreboard.py`), otherwise a

@@ -182,7 +182,13 @@ async def index(_request: web.Request) -> web.FileResponse:
 
 
 async def scoreboard(request: web.Request) -> web.Response:
-    return web.json_response(request.app[SCOREBOARD].top(50),
+    mode = request.query.get("mode") or None
+    if mode is not None and mode not in MODES:
+        raise web.HTTPBadRequest(text="unknown mode")
+    board = request.app[SCOREBOARD].top(50, mode)
+    # the lobby page shows this before joining a room, so it needs the game names/icons too
+    board["modes"] = {k: {"name": m["name"], "icon": m["icon"]} for k, m in MODES.items()}
+    return web.json_response(board,
                              headers={"Cache-Control": "no-store"})
 
 

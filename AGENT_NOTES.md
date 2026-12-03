@@ -13,6 +13,11 @@
   `Room.on_round_end(mode, results)` is called from `_award_party_points`; bots and rounds
   with `started_with < 2` are skipped. Client: `GET scoreboard` (relative), lobby page list
   + "All time" column on the results card; your row is matched by `pp-key`.
+- Per-game boards (run 32): `GET scoreboard?mode=KEY` (400 for unknown) ranks by wins in that
+  mode, then `best[mode]`; "played in mode" = presence in `best`. `played` per-mode counts
+  only exist since run 32 (older entries → `played: null`). Every response carries `modes`
+  (name/icon) because the lobby page shows it before any WebSocket `welcome`. Lobby tabs
+  live in `#board-tabs`; `state.board` is always the overall board (results card uses it).
 - Client is plain ES modules, no build step: `public/main.js` (lobby, physics, renderer,
   WebRTC) imports `public/retro.js` (the 16-bit theme's drawing code).
 - Deployed under a path prefix (`/shared/apps/party-games/`): every URL in the client must be
@@ -74,15 +79,16 @@
   — otherwise returning players would never see the new default).
 
 ## Testing
-- `python -m pytest` (61 tests). A venv with playwright + chromium exists at `/data/tmp/venv`
+- `python -m pytest` (62 tests). A venv with playwright + chromium exists at `/data/tmp/venv`
   (outside the repo; may not survive). Fake webcam: chromium args
   `--use-fake-ui-for-media-stream --use-fake-device-for-media-stream`.
 - Port 8765 is taken on this machine by something else; use a random high port.
-- `ps`/`pkill` aren't installed; find the server pid via `/proc/*/cmdline`.
+- `ps`/`pkill` aren't installed; find the server pid via `/proc/*/cmdline` (exclude your own
+  shell, whose cmdline contains the same pattern: killing it aborts the command).
 
 ## Ideas not done
 - More Mario Party-style modes: team 2v2 games, a board-game layer between minigames.
-- Scoreboard: per-mode leaderboards / filters; it's only top 50 by stars.
+- Scoreboard: results card could show the current game's board; weekly/monthly boards.
 - Color Panic and Star Chase draw generic shapes in the retro theme (rects/paths, not
   sprites) except the star and ? block, which are retro.js sprites.
 - Theme-specific sound sets (retro could use harsher square/noise SFX).
