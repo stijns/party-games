@@ -7,46 +7,58 @@ turns on their webcam and **their face becomes their character's head**, so it
 feels like you're playing in the same room.
 
 - Make a room, share the 4-letter code (or the `?room=CODE` link), and up to 8 people join.
-- The host picks one of ten party games (inspired by Mario Party minigames) before each round:
-  - 🔘 **Button Snatch**: grab as many sewing buttons as you can in 90 seconds.
-    Land on someone's head to steal one. Now and then a sparkly **golden button**
-    (worth 3) appears, and the last 15 seconds are a **button frenzy** with a fuller board.
-  - 💣 **Hot Potato**: one player holds a paper bomb; touch someone to pass it
-    (the holder runs a bit faster). The fuse is hidden, but the bomb ticks, and in its
-    last 3 seconds it **sizzles**: it swells, flashes red and ticks faster. When it pops,
-    the holder is out and everyone else scores. Last one standing wins.
-  - 👑 **Crown Hill**: stand on the crowned platform to score. Alone up there you're
-    **King** (you wear the crown) and score double; share it and everyone scores
-    single. The next platform blinks 3 seconds before the crown moves there (every 12 s).
-    Stomps steal points and shove people off.
-  - ✏️ **Pencil Rain**: dodge pencils falling from the sky. Three hits and you're out.
-    Every 15 seconds a **pencil wave** (a wall of pencils with one gap) comes down;
-    the gap is marked in green. You score a point for every second you survive, plus a
-    bonus if you're the last one left.
-  - 🎨 **Color Panic** (think Hexagon Heat): every platform has a colour (and a shape,
-    ● ▲ ■ ◆, so it doesn't rely on colour alone). A colour is called with a countdown bar;
-    be on a platform of that colour when it runs out or you're zapped out. Calls get faster
-    and fewer platforms are safe as it goes on. +1 per call survived, +3 for the last one
-    standing. If everybody misses, nobody is out.
-  - ❓ **Block Party** (think Coin Block Blitz): jump into the floating ? blocks from below
-    for 1, 2, 3 or 5 points. Flashing golden "!" blocks hold 5 or 8. Some blocks are a
-    dud bomb that costs 2 points and stuns you. Stomps steal points.
-  - ⭐ **Star Chase**: grab the star and hold it to score a point a second (double in the
-    last 20 s, the **Star Rush**). Stomp whoever has it to steal it; the holder runs a
-    little slower and is safe for a moment after grabbing it. Fall in the pit and the
-    star flies off somewhere else.
-  - 🪢 **Jump Rope**: a rope (a laser in Pixel Riot) sweeps across one level of the stage,
-    first the floor, later the platforms too, faster each time. An arrow warns where it
-    comes in. Jump it! Two hits and you're out; +1 per sweep survived, +3 for the last one up.
-  - 🥊 **Bumper Brawl** (think Bumper Balls): stomps shove much harder and walking into
-    someone bumps you both apart. Knock a rival into the pit within 4 s of shoving them
-    for +2; jump in by yourself and lose 1. The last 20 s are **Sudden Death**: fall and
-    you're out.
-  - 🧱 **Crumble**: platforms crack while someone stands on them and fall after 1.8 s of
-    standing time in total (the floor holds 2.8 s); an empty cracked platform slowly mends,
-    and fallen ones come back after 4 s. Fall in the pit and you're out.
-    +1 per second alive, +3 for the last one standing.
+- The host picks one of thirteen party games before each round. Inspired by Mario Party,
+  Fall Guys, WarioWare and Pummel Party, and **every game has its own arena**: its own
+  layout, physics and gadgets (springs, conveyor belts, ice, low gravity, a screen that
+  wraps around, lava/water/void pits) and its own colour mood and backdrop.
+  - 🔘 **Button Snatch** (🏙️ *Rooftop Loop*: the screen wraps around, conveyor belts, lava
+    pits): grab as many sewing buttons as you can in 90 seconds. Land on someone's head to
+    steal one. Now and then a **golden button** (worth 3) appears, and the last 15 seconds
+    are a **button frenzy** with a fuller board.
+  - 💣 **Hot Potato** (🏰 *Bouncy Castle*: springs on the floor): one player holds a bomb;
+    touch someone to pass it (the holder runs a bit faster). The fuse is hidden, but the
+    bomb ticks, and in its last 3 seconds it **sizzles**. When it pops, the holder is out
+    and everyone else scores. Last one standing wins.
+  - 👑 **Crown Hill** (🏔️ *Ice Peak*: everything is slippery): stand on the crowned
+    platform to score. Alone up there you're **King** and score double. The next platform
+    blinks 3 seconds before the crown moves (every 12 s). Stomps steal points and shove.
+  - ✏️ **Pencil Rain** (⛺ *Shelter Field*): dodge falling pencils. **Shelters** stop them,
+    but each takes only 4 hits before it breaks (it comes back 7 s later). Every 15 seconds
+    a **pencil wave** smashes straight through everything except one gap, marked in green.
+    Three hits and you're out; +1 per second alive, a bonus for the last one left.
+  - 🎨 **Perfect Match** (think Fall Guys; 🃏 twelve tiles over the void): the tiles show
+    their colours (and shapes ● ▲ ■ ◆) for a few seconds, then go blank. Then a colour is
+    called: get onto a tile of that colour from memory before the bar runs out, and every
+    other tile drops away. Fall and you're out. +1 per call survived, +3 for the last one
+    up. If nobody finds the colour, nothing drops.
+  - ❓ **Block Party** (🏭 *Conveyor Factory*: the floor belts push everyone to the middle):
+    jump into ? blocks from below for 1, 2, 3 or 5 points. Golden "!" blocks hold 5 or 8.
+    Some blocks are a dud bomb that costs 2 points and stuns you. Stomps steal points.
+  - ⭐ **Star Chase** (🌙 *Moon Base*: low gravity, a void in the middle): grab the star and
+    hold it to score a point a second (double in the last 20 s, the **Star Rush**). Stomp
+    whoever has it to steal it. Fall in the void and the star flies off somewhere else.
+  - 🪢 **Jump Rope** (🏟️ *Jump Club*): a rope (a laser in Pixel Riot) sweeps across one
+    level of the stage, first the floor, later the ledges too, faster each time. An arrow
+    warns where it comes in. Two hits and you're out; +1 per sweep, +3 for the last one up.
+  - 🥊 **Bumper Brawl** (think Bumper Balls; 🎯 *Sumo Ring* over lava): stomps shove much
+    harder and walking into someone bumps you both apart. Push a rival off within 4 s of
+    shoving them for +2; jump off by yourself and lose 1. The last 20 s are **Sudden
+    Death**: fall and you're out.
+  - 🧱 **Hex-A-Gone** (think Fall Guys): four floors of small tiles over slime. Any tile you
+    touch lights up and falls 1.3 s later, for good. Keep hopping, drop to the floor below
+    when you must. +1 per second alive, +3 for the last one up.
+  - ⚡ **Micro Mayhem** (think WarioWare; 📺 *Game Show*): a quick instruction, then a few
+    seconds on a burning fuse to do it: JUMP! FREEZE! GET HIGH! FLOOR IS LAVA! GO LEFT!
+    STOMP SOMEONE! GRAB IT! HUG SOMEONE! SPREAD OUT! KEEP MOVING! DODGE! +1 for every one
+    you pass, fail and lose one of 3 hearts. They get faster, and later some come with
+    **reversed controls**. If everyone fails, nobody loses a heart. Last one left gets +3.
+  - ❄️ **Snowball Fight** (think Pummel Party; 🏰 *Snow Forts*): press **F** / **J** (or the
+    ❄ touch button) to throw a snowball the way you face. +1 per hit; a hit stuns and
+    shoves. Snowballs splat on platforms, so they're cover.
+  - 🖌️ **Paint Party** (🎨 *Paint Studio*, with a spring): every tile you walk on turns
+    your colour. Stomp someone for a paint splash around them. Most tiles at the end wins.
 - Land on heads to stun people and **knock them back** in every game. Knocked-out players watch as ghosts.
+- The lobby shows the picked game's arena behind the card, so you can walk around it before the round.
 - **Party standings**: 1st/2nd/3rd place in a round earn 3/2/1 ⭐, and the stars add up
   over the session. The results card shows the round and the overall standings.
 - **All-time scoreboard**: every round in every room adds to a shared, permanent board
@@ -104,13 +116,14 @@ Without a camera you get a doodled face, and you still see everyone else's camer
 ### How it works
 - `server.py` (aiohttp) serves `public/` and runs a WebSocket at `/ws` for rooms,
   position relay and WebRTC signaling.
-- `game.py` holds the server-side rules: rooms, host, game modes, round timer,
-  button spawns, pickups, stomps and knockback, the bomb, the crown, the pencils,
-  colour calls, ? blocks, the star and party points. Human movement
+- `game.py` holds the server-side rules: rooms, host, game modes and their arenas
+  (`ARENAS`: platforms, spawns, physics, springs, belts, wrap, pit and backdrop), round
+  timer, pickups, stomps and knockback, the bomb, the crown, the pencils and shelters,
+  colour calls, ? blocks, the star, micro games, snowballs, paint and party points. Human movement
   is simulated on each client. `Room.update()` runs 20 times a second from the
   server's game loop.
 - `bots.py` simulates bots on the server, using the same physics as the browser
-  plus a small path-finder over the platforms. Their positions are relayed like a
+  plus a small path-finder over the platforms (with each arena's physics). Their positions are relayed like a
   player's, so clients draw them like anyone else.
 - `public/main.js` handles the lobby, physics, the canvas renderer, and peer-to-peer
   webcams (a full mesh of peer connections, using a public STUN server).

@@ -23,40 +23,54 @@
 - Deployed under a path prefix (`/shared/apps/party-games/`): every URL in the client must be
   relative (WebSocket is `new URL("ws", location.href)`). Page needs the trailing slash.
 
-## Game modes (10)
-- buttons, potato, crown, rain (run 22–24); color, blocks, star (run 27, Mario Party-inspired:
-  Hexagon Heat / Coin Block Blitz / star stealing); rope, bumper, crumble (run 30). Server rules: `_update_<mode>` in
-  `game.py`, called from `Room.update()`; bot goals in `_bot_goal`.
-- Adding a mode touches: `MODES` (+ `ELIMINATION` if you can be knocked out), `start_round`,
-  `_reset_extras`/`_end_round`, `update`, `snapshot`, `_bot_goal`; client `onMessage`,
+## Game modes (13) and arenas (run 34 rework)
+- Owner (run 34): games "all look and feel the same" -> every mode got its own arena in
+  `game.py ARENAS` (keyed by mode, built by `_arena()`): platforms, spawns, spots (coins/star),
+  `physics` multipliers (g, jump, run, accel, fric), `pads` (springs: x, y, w, launch speed),
+  `belts` ([platform index, speed]), `wrap`, `hazard` (pit look), `hue` (backdrop tint via a
+  "hue" composite over the background) and `deco` (backdrop art, `drawDeco` in main.js).
+  `Room.level`/`Room.plats` = the arena of `room.mode`. Welcome sends all `arenas`; the client
+  switches `state.level` in `applyRoom` (also in the lobby, as a preview, and respawns you).
+- Physics extras are mirrored in `step()` (main.js) and `Bot.physics` (bots.py): keep in sync.
+  Bots get `set_level()` on mode change / round start; `build_graph(plats, phys)` scales jump
+  reach and gap widths. `test_every_arena_lets_bots_reach_every_platform` checks every arena.
+- Platforms with h > 30 are "floor slabs" (drawn and treated as floors: Crown never picks them,
+  shelters/micro "floor" use them).
+- Modes: buttons (Rooftop Loop: wrap + belts), potato (Bouncy Castle: springs), crown (Ice
+  Peak: ice), rain (Shelter Field), color = **Perfect Match** (memory, tiles drop), blocks
+  (Conveyor Factory), star (Moon Base: low gravity), rope (Jump Club), bumper (Sumo Ring),
+  crumble = **Hex-A-Gone**, micro = **Micro Mayhem**, snowball = **Snowball Fight**,
+  paint = **Paint Party**. Keys "color"/"crumble" were kept so all-time stats carry over.
+- Adding a mode touches: `MODES` (+ `ELIMINATION`, + `PIT_MODES` if falling counts), `ARENAS`,
+  `start_round`, `_reset_extras`, `update`, `snapshot`, `_bot_goal`; client `onMessage`,
   `applyRoom`, `hudText`, `scoreLabel`, `UNITS`, a draw function in `loop()`; README,
-  index.html help line; `tests/test_server.py` asserts the exact set of mode keys.
-- Speed tweaks (bomb holder ×1.15, star holder ×0.9) are mirrored in `step()` (main.js)
-  and `_update_bots` (game.py). Keep them in sync.
-- Color Panic: `standing_on()` = the nearest platform under the feet (so mid-jump over a
-  safe platform counts). `call_seconds()` shrinks with `calls`, so read `room.call_ends`
-  rather than recomputing. Panel colours/names are per theme (`T.panels`), server only
-  sends indices.
-- Block Party: blocks are non-solid; the client detects a head-bump (vy < 0) and sends
-  `bump`; server validates distance + `BUMP_COOLDOWN`. Bots bump in `_update_bots`.
-- Star Chase: star steals happen inside `stomp()`; `bonk_event` carries `star` (holder).
-- Jump Rope: `ROPE_BANDS` are the levels a rope sweeps; higher ones unlock every 2 sweeps
-  (every level must be reachable, or camping up top is safe). Rope starts off-screen
-  (~0.9 s lead) so clients show an arrow. Client extrapolates `state.rope.x` locally.
-  Bots jump via `bot.want_jump` set after `navigate()` in `_update_bots`.
-- Bumper/Crumble pit falls: server sees `y > FALL_Y`; the client falls to H+300 before
-  respawning in these modes so a 20 Hz pos update surely lands in the window. Bots: fall
-  detected where `bot.physics()` returns True. Credit for a KO = `hit_by` within 4 s.
-- Crumble balance: each platform has `CRACK_SECONDS` of standing time (drains only while
-  someone is on it, heals slowly when empty, `crack_level` 1–4 is what clients draw).
-  A "once touched it always falls" version ended every round in ~5 s (all platforms doomed).
-  Tuned with a bot-only sim (4 bots, 6 seeds): rounds last ~13–90 s.
-- Crumble: `room.gone` platforms are skipped in client `step()`, `Bot.physics(gone=)` and
-  `shortest_path(blocked=)`. Client clips gone platforms out of the drawn art (evenodd
-  clip) instead of touching each theme's platform drawing (retro caches it).
-- `Room.update()` clamps dt to 0.1 s: in tests, step time in 0.05 s increments.
-- The results card has 10 mode buttons in 3 rows plus 3 tables; the overlay uses `place-items: safe
-  center` + overflow auto so a tall card scrolls instead of being cut off.
+  index.html help line + tagline; `tests/test_server.py` asserts the exact set of mode keys.
+- `self.gone` (platform -> back-at time, `math.inf` = never) is shared: Hex tiles, Perfect
+  Match drops, broken shelters. `_restore_gone` brings them back; client draws gone/cracked
+  platforms generically in `drawPlatforms` (merges neighbouring holes before the evenodd
+  clip, else overlapping holes cancel out).
+- PIT_MODES (bumper, crumble, color): server sees `y > FALL_Y`; client falls to H+300 before
+  respawning so a 20 Hz update surely lands there. Bots: `bot.physics()` returning True.
+- Perfect Match timeline: `call` event (panels, color, show, in) -> colours shown `show` s
+  -> blank, colour announced client-side (`r.called`) -> at `call_ends` the wrong tiles go
+  into `gone` for DROP_SECONDS (only if someone is safe). Outs happen by falling only.
+- Hex-A-Gone: touched tile -> `cracks[i]` fuse (TILE_FUSE 1.3 s) -> gone forever. Bot-only sims
+  end in ~15 s with 4 bots (tile:player ratio is the limit; 64 tiles). Humans hop more carefully.
+- Pencil Rain drops are `[x, tip_y, speed, heavy]`; non-heavy ones stop on shelters (`thunk`),
+  wave pencils are heavy and go through (and damage) them. Shelter hp shows via `crack`.
+- Micro Mayhem: `MICROS` (server kinds; wording in `MICRO_TEXT` in main.js). `_new_micro` ->
+  intro (MICRO_INTRO) -> window -> `_micro_passes` judged at the end (freeze/move tracked per
+  tick; stomp/touch via `micro["done"]`). `rev` flips controls client-side only. Bots get a
+  per-micro `blunder` roll so they fail sometimes.
+- Snowball Fight: client sends `throw` (with facing); server simulates balls (2 substeps,
+  platforms block them), `splat` with `hit` -> +1, stun, knockback. Player `f` is kept from
+  `pos` messages. Bots throw when level with someone and jump over incoming balls.
+- Paint Party: `room.paint` = platform -> owner per CELL (40 px); score = cells owned;
+  `paint` events batch changed cells; a stomp splashes ±SPLASH cells (full map in `bonk`).
+- Speed tweaks (bomb holder ×1.15, star holder ×0.9) are mirrored in `step()` and
+  `_update_bots`. `Room.update()` clamps dt to 0.1 s: in tests, step in 0.05 s increments.
+- Pitfall seen: a bot goal that only re-picks "when next_think is near" never re-picks
+  (`_bot_goal` returns early until next_think). Re-pick every time you get past that check.
 
 ## Art themes
 - Menu (names/icons/blurbs + `DEFAULT_THEME`) lives in `game.py THEMES`; the drawing lives in
@@ -79,7 +93,8 @@
   — otherwise returning players would never see the new default).
 
 ## Testing
-- `python -m pytest` (62 tests). A venv with playwright + chromium exists at `/data/tmp/venv`
+- `python -m pytest` (72 tests). Bot-only sim of every mode (4 bots, a few seeds) is a quick
+  balance/crash check: see the loop in `test_bots_play_every_mode_without_crashing`. A venv with playwright + chromium exists at `/data/tmp/venv`
   (outside the repo; may not survive). Fake webcam: chromium args
   `--use-fake-ui-for-media-stream --use-fake-device-for-media-stream`.
 - Port 8765 is taken on this machine by something else; use a random high port.
@@ -87,9 +102,8 @@
   shell, whose cmdline contains the same pattern: killing it aborts the command).
 
 ## Ideas not done
-- More Mario Party-style modes: team 2v2 games, a board-game layer between minigames.
+- A Fall Guys style **race** (obstacle course wider/taller than the screen) needs a camera:
+  world drawing under ctx.translate, retro.js scene caches assume a 960x540 world.
+- A "🎲 random game" pick (Mario Party roulette); team 2v2 games; a board-game layer.
 - Scoreboard: results card could show the current game's board; weekly/monthly boards.
-- Color Panic and Star Chase draw generic shapes in the retro theme (rects/paths, not
-  sprites) except the star and ? block, which are retro.js sprites.
-- Theme-specific sound sets (retro could use harsher square/noise SFX).
-- Retro hill highlight/wave column still use the generic translucent rectangles.
+- Theme-specific sound sets; retro sprites for pads/belts/snowballs (now simple rects).

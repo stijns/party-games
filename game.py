@@ -145,7 +145,7 @@ MODES = {
                "blurb": "Sumo on a floating ring: every bump is a big shove. Push rivals off "
                         "the edge for 2 points. Last 20 seconds: Sudden Death."},
     "crumble": {"name": "Hex-A-Gone", "icon": "\U0001f9f1", "seconds": 90,
-                "blurb": "Three floors of tiles; every tile you touch falls a moment later. Keep "
+                "blurb": "Four floors of tiles; every tile you touch falls a moment later. Keep "
                          "hopping and drop down a floor when you must. Last one up wins."},
     "micro": {"name": "Micro Mayhem", "icon": "\u26a1", "seconds": 120,
               "blurb": "Lightning-quick micro games: JUMP! FREEZE! GET HIGH! STOMP SOMEONE! "
