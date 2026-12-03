@@ -169,6 +169,8 @@ canvas {
     background: var(--paper); box-shadow: 4px 4px 0 var(--ink); border-radius: 8px;
     touch-action: none; user-select: none;
   }
+  .touch .throw-btn { display: none; }
+  .touch.snow .throw-btn { display: block; }
 }
 
 /* results: this round + party standings side by side */

@@ -52,10 +52,12 @@ WAVE_FIRST = 20.0     # first pencil wave (a wall of pencils with one gap)
 WAVE_EVERY = 15.0
 WAVE_GAP = 150
 WAVE_SPEED = 250
-# Color Panic (think Hexagon Heat): a colour is called, stand on a platform of that colour
+# Perfect Match (think Fall Guys' Perfect Match): memorise the tile colours, then a
+# colour is called and every other tile drops away. Fall and you're out.
 COLOR_COUNT = 4
-COLOR_FIRST = 2.5     # first call this long after the start
-COLOR_REST = 1.8      # pause between the zap and the next call
+COLOR_FIRST = 2.0     # first reveal this long after the start
+COLOR_REST = 1.2      # pause between the tiles coming back and the next reveal
+DROP_SECONDS = 2.2    # how long the wrong tiles stay away
 # Block Party: headbutt ? blocks from below for a random prize
 BLOCK_SPOTS = [(350, 380), (610, 380), (900, 380), (210, 270), (750, 270),
                (140, 100), (820, 100), (480, 190), (480, 30), (60, 380)]
@@ -72,9 +74,7 @@ STAR_RUSH = 20.0      # the last seconds score double
 # Jump Rope: a rope sweeps across one level of the stage; jump it or lose a life
 ROPE_LIVES = 2
 ROPE_FIRST = 2.5
-# (top, bottom) of each level a rope can sweep: floor, low, middle, high and top platforms
-ROPE_BANDS = ((440, 500), (330, 390), (240, 300), (160, 220), (90, 150))
-# Bumper Brawl: shoves are much harder; knock people into the pit
+# Bumper Brawl: shoves are much harder; knock people off the ring
 BUMPER_POWER = 1.7    # knockback multiplier
 SHOVE_RADIUS = 40     # side bump: bodies this close sideways (and level) shove each other
 SHOVE_SPEED = 560
@@ -83,51 +83,85 @@ KO_POINTS = 2
 KO_CREDIT = 4.0       # a fall counts as your knockout if you shoved them this recently
 SUDDEN_DEATH = 20.0   # the last seconds: fall and you're out
 FALL_Y = HEIGHT + 60  # below this you've fallen in the pit
-# Crumble: platforms crack under your feet, fall, and come back later. Each platform
-# holds this many seconds of standing on it (by anyone), then it falls.
-CRUMBLE_START = 2.5   # nothing cracks before this (time to look around)
-CRACK_SECONDS = 1.8
-FLOOR_CRACK_SECONDS = 2.8
-CRACK_HEAL = 0.07     # an empty cracked platform heals this fraction of itself per second
-GONE_SECONDS = 4.0
+# Hex-A-Gone (think Fall Guys): three floors of small tiles. A tile you touch falls
+# TILE_FUSE seconds later and never comes back. Last one up wins.
+CRUMBLE_START = 2.0   # nothing falls before this (time to look around)
+TILE_FUSE = 1.3
+# Pencil Rain: shelters stop pencils, but each one only takes so many hits
+SHELTER_HP = 4
+SHELTER_BACK = 7.0
+# Micro Mayhem (think WarioWare): a quick instruction, a few seconds to do it
+MICRO_LIVES = 3
+MICRO_INTRO = 1.0     # the instruction shows this long before the clock runs
+MICRO_REST = 1.2      # pause after the verdict
+MICRO_FIRST = 1.5
+MICRO_HIGH = 305      # GET HIGH: feet at or above this (the top platforms)
+# kind -> min players. The wording lives in the client (main.js MICRO_TEXT).
+MICROS = {"jump": {}, "freeze": {}, "high": {}, "floor": {}, "lava": {}, "left": {},
+          "right": {}, "stomp": {"min": 2}, "touch": {}, "hug": {"min": 2},
+          "apart": {"min": 2}, "move": {}, "dodge": {}}
+# Snowball Fight (think Pummel Party): throw snowballs, +1 per hit
+THROW_COOLDOWN = 0.6
+BALL_SPEED = 640
+BALL_LIFT = 180       # thrown slightly upwards
+BALL_GRAVITY = 700
+BALL_RADIUS = 10
+BALL_HIT = 30         # how close a ball must pass a body's centre line to hit
+BALL_KNOCK = 380
+FROZEN_SECONDS = 0.7
+# Paint Party: paint the floor tiles you walk on; most tiles at the end wins
+CELL = 40             # width of a paintable cell
+SPLASH = 2            # a stomp splashes this many cells either side of where you land
 # Party standings: points for 1st/2nd/3rd place in each round, kept across rounds.
 PARTY_POINTS = (3, 2, 1)
 
 MODES = {
     "buttons": {"name": "Button Snatch", "icon": "\U0001f518", "seconds": ROUND_SECONDS,
-                "blurb": "Grab the most sewing buttons. Golden ones are worth 3, heads are for "
-                         "stomping (and stealing), and the last 15 seconds are a frenzy."},
+                "blurb": "Grab the most sewing buttons on the Rooftop Loop, where the screen wraps "
+                         "around and conveyor belts carry you along. Golden ones are worth 3; "
+                         "stomp heads to steal. The last 15 seconds are a frenzy."},
     "potato": {"name": "Hot Potato", "icon": "\U0001f4a3", "seconds": 150,
-               "blurb": "Touch someone to pass the paper bomb. It sizzles just before it pops; "
-                        "holding it then? You're out."},
+               "blurb": "Touch someone to pass the bomb, in a Bouncy Castle full of springs. "
+                        "It sizzles just before it pops; holding it then? You're out."},
     "crown": {"name": "Crown Hill", "icon": "\U0001f451", "seconds": 75,
-              "blurb": "Stand on the crowned platform to score; alone up there you're King and "
-                       "score double. Stomp rivals off it!"},
+              "blurb": "King of the hill on Ice Peak: everything is slippery. Stand on the crowned "
+                       "platform to score (double if you're alone) and shove rivals off it."},
     "rain": {"name": "Pencil Rain", "icon": "\u270f\ufe0f", "seconds": 90,
-             "blurb": "Dodge the falling pencils and find the gap in each pencil wave. Three hits "
-                      "and you're out; last one standing wins."},
-    "color": {"name": "Color Panic", "icon": "\U0001f3a8", "seconds": 120,
-              "blurb": "A colour gets called: get onto a platform of that colour before the "
-                       "countdown ends, or you're zapped out. It gets faster every call."},
+             "blurb": "Hide under the shelters, but each one only takes 4 hits. Waves smash "
+                      "straight through: run for the gap. Three hits and you're out."},
+    "color": {"name": "Perfect Match", "icon": "\U0001f3a8", "seconds": 120,
+              "blurb": "Memorise the tile colours before they go blank. Then a colour is called "
+                       "and every other tile drops into the void. Fall and you're out."},
     "blocks": {"name": "Block Party", "icon": "\u2753", "seconds": 75,
-               "blurb": "Jump into the ? blocks from below for 1-5 points (golden ones hold "
-                        "more). Some hide a dud bomb that costs you 2."},
+               "blurb": "Headbutt ? blocks in the Conveyor Factory for 1-5 points (golden ones "
+                        "hold more); the floor belts push everyone to the middle. Watch for duds."},
     "star": {"name": "Star Chase", "icon": "\u2b50", "seconds": 75,
-             "blurb": "Grab the star and hold on: it scores every second, double in the last "
-                      "20. Stomp whoever has it to steal it."},
+             "blurb": "Low gravity on the Moon Base: grab the star and hold on, it scores every "
+                      "second (double in the last 20). Stomp whoever has it to steal it."},
     "rope": {"name": "Jump Rope", "icon": "\U0001faa2", "seconds": 90,
-             "blurb": "A rope sweeps across the floor, then the platforms, faster and faster. "
+             "blurb": "A rope sweeps across the floor, then the ledges, faster and faster. "
                       "Jump it! Two hits and you're out."},
     "bumper": {"name": "Bumper Brawl", "icon": "\U0001f94a", "seconds": 90,
-               "blurb": "Every bump is a big shove. Knock rivals into the pit for 2 points. "
-                        "Last 20 seconds: Sudden Death, no coming back."},
-    "crumble": {"name": "Crumble", "icon": "\U0001f9f1", "seconds": 90,
-                "blurb": "Platforms crack under your feet and fall. Keep hopping; fall in the "
-                         "pit and you're out. Last one standing wins."},
+               "blurb": "Sumo on a floating ring: every bump is a big shove. Push rivals off "
+                        "the edge for 2 points. Last 20 seconds: Sudden Death."},
+    "crumble": {"name": "Hex-A-Gone", "icon": "\U0001f9f1", "seconds": 90,
+                "blurb": "Three floors of tiles; every tile you touch falls a moment later. Keep "
+                         "hopping and drop down a floor when you must. Last one up wins."},
+    "micro": {"name": "Micro Mayhem", "icon": "\u26a1", "seconds": 120,
+              "blurb": "Lightning-quick micro games: JUMP! FREEZE! GET HIGH! STOMP SOMEONE! "
+                       "Do it before the fuse runs out. Fail and lose a heart; they speed up."},
+    "snowball": {"name": "Snowball Fight", "icon": "\u2744\ufe0f", "seconds": 75,
+                 "blurb": "Press F (or the \u2744 button) to throw. +1 for every hit; a hit "
+                          "freezes and shoves. Platforms are cover: duck behind them."},
+    "paint": {"name": "Paint Party", "icon": "\U0001f58c\ufe0f", "seconds": 60,
+              "blurb": "Every tile you walk on turns your colour; stomp someone for a paint "
+                       "splash. Whoever owns the most tiles at the end wins."},
 }
 
 # Modes where you can be knocked out (latecomers watch as ghosts).
-ELIMINATION = ("potato", "rain", "color", "rope", "crumble")
+ELIMINATION = ("potato", "rain", "color", "rope", "crumble", "micro")
+# Modes where falling into the pit counts (the server watches for it).
+PIT_MODES = ("bumper", "crumble", "color")
 
 # Art themes. The host picks one for the room; every client draws the level in it.
 # The drawing itself lives in public/main.js (THEMES); this is just the menu.
@@ -142,37 +176,109 @@ THEMES = {
 }
 DEFAULT_THEME = "retro"
 
-# Platforms are (x, y, w, h) in logical pixels. The floor is split in two to
-# leave a pit in the middle; falling in respawns you at the top.
-PLATFORMS = [
-    (0, 500, 400, 40),
-    (560, 500, 400, 40),
-    (120, 390, 180, 22),
-    (660, 390, 180, 22),
-    (380, 300, 200, 22),
-    (60, 220, 160, 22),
-    (740, 220, 160, 22),
-    (400, 150, 160, 22),
-]
-
-COIN_SPOTS = [
-    (60, 460), (340, 460), (620, 460), (900, 460),
-    (210, 350), (750, 350), (480, 260), (140, 180),
-    (820, 180), (480, 110), (480, 420), (40, 300), (920, 300),
-]
-
-SPAWNS = [(80, 440), (880, 440), (200, 330), (760, 330), (480, 240),
-          (140, 160), (820, 160), (480, 110)]
-
 COLORS = ["#ff6b5b", "#3fb8af", "#ffc94a", "#7d6bff",
           "#ff8fc7", "#5fcf6b", "#ff9f40", "#4aa3ff"]
 
-LEVEL = {
-    "width": WIDTH,
-    "height": HEIGHT,
-    "platforms": PLATFORMS,
-    "spawns": SPAWNS,
+
+# -- arenas ------------------------------------------------------------------
+# Every game has its own stage. Platforms are (x, y, w, h) in logical pixels; anything
+# taller than 30 is drawn as a floor slab. Optional extras (mirrored in step() in
+# public/main.js and Bot.physics in bots.py):
+#   physics  multipliers on gravity (g), jump speed, top speed (run), accel and friction
+#   pads     springs (x, y, w, launch speed): land on one and you're thrown up
+#   belts    [platform index, speed]: conveyor belts carry whoever stands on them
+#   wrap     run off one side of the screen and come back on the other
+#   hazard   what fills the pit (lava, water, void, slime): only the look
+#   hue      colour shift for the backdrop, so every arena looks different
+def _arena(name, icon, platforms, *, spawns=None, spots=None, **extra) -> dict:
+    platforms = [tuple(p) for p in platforms]
+    if spots is None:  # a few points above every platform (buttons, the star)
+        spots = []
+        for x, y, w, _ in platforms:
+            n = max(1, int(w // 170))
+            spots += [(round(x + w * (k + 0.5) / n), y - 40) for k in range(n)]
+    if spawns is None:
+        spawns = [(x + w / 2, y - PH / 2 - 2) for x, y, w, _ in platforms][:8]
+    return {"name": name, "icon": icon, "width": WIDTH, "height": HEIGHT,
+            "platforms": platforms, "spawns": [tuple(s) for s in spawns],
+            "spots": [tuple(s) for s in spots], "physics": {}, "pads": [], "belts": [],
+            "wrap": False, "hazard": None, "hue": 0, **extra}
+
+
+def _tiles(rows, w, gap, y_list, offset=0):
+    """Rows of equal tiles centred on the stage."""
+    out = []
+    for n, y in zip(rows, y_list):
+        total = n * w + (n - 1) * gap
+        x0 = (WIDTH - total) / 2 + offset
+        out += [(round(x0 + k * (w + gap)), y, w, 22) for k in range(n)]
+    return out
+
+
+FLOOR = (0, 500, WIDTH, 40)
+HEX = [(k * 60 + 2, y, 56, 22) for y in (150, 260, 370, 480) for k in range(16)]
+
+ARENAS = {
+    "buttons": _arena("Rooftop Loop", "\U0001f3d9\ufe0f", [
+        (0, 500, 300, 40), (380, 500, 200, 40), (660, 500, 300, 40),
+        (0, 390, 150, 22), (810, 390, 150, 22), (230, 380, 150, 22), (580, 380, 150, 22),
+        (390, 280, 180, 22), (70, 260, 160, 22), (730, 260, 160, 22), (400, 160, 160, 22)],
+        wrap=True, belts=[[7, 110], [1, -110]], hazard="lava", hue=0),
+    "potato": _arena("Bouncy Castle", "\U0001f3f0", [
+        FLOOR, (140, 390, 170, 22), (650, 390, 170, 22), (395, 300, 170, 22),
+        (40, 250, 150, 22), (770, 250, 150, 22), (400, 150, 160, 22)],
+        pads=[(55, 500, 70, 1150), (445, 500, 70, 1150), (835, 500, 70, 1150)], hue=300),
+    "crown": _arena("Ice Peak", "\U0001f3d4\ufe0f", [
+        (60, 500, 840, 40), (190, 400, 580, 22), (300, 300, 360, 22), (400, 200, 160, 22),
+        (0, 330, 150, 22), (810, 330, 150, 22), (60, 190, 140, 22), (760, 190, 140, 22)],
+        physics={"accel": 0.4, "fric": 0.14}, hazard="water", hue=170),
+    "rain": _arena("Shelter Field", "\u26fa", [
+        FLOOR, (90, 380, 190, 22), (385, 360, 190, 22), (680, 380, 190, 22),
+        (220, 240, 150, 22), (590, 240, 150, 22)], hue=25),
+    "color": _arena("Perfect Match", "\U0001f0cf", _tiles((5, 4, 3), 156, 30, (440, 320, 200)),
+                    hazard="void", hue=255),
+    "blocks": _arena("Conveyor Factory", "\U0001f3ed", [
+        (0, 500, 480, 40), (480, 500, 480, 40), (120, 390, 180, 22), (660, 390, 180, 22),
+        (380, 300, 200, 22), (60, 220, 160, 22), (740, 220, 160, 22), (400, 150, 160, 22)],
+        belts=[[0, 120], [1, -120]], hue=40),
+    "star": _arena("Moon Base", "\U0001f319", [
+        (0, 500, 330, 40), (630, 500, 330, 40), (380, 420, 200, 22), (130, 340, 160, 22),
+        (670, 340, 160, 22), (390, 260, 180, 22), (40, 190, 150, 22), (770, 190, 150, 22),
+        (400, 100, 160, 22)],
+        physics={"g": 0.45, "jump": 0.72}, hazard="void", hue=210),
+    "rope": _arena("Jump Club", "\U0001f3df\ufe0f", [
+        FLOOR, (100, 400, 160, 22), (700, 400, 160, 22), (400, 310, 160, 22),
+        (180, 220, 140, 22), (640, 220, 140, 22)],
+        bands=[(440, 500), (340, 400), (250, 310), (160, 220)], hue=120),
+    "bumper": _arena("Sumo Ring", "\U0001f3af", [
+        (180, 430, 600, 40), (40, 330, 110, 22), (810, 330, 110, 22), (400, 300, 160, 22)],
+        spawns=[(240, 404), (720, 404), (360, 404), (600, 404), (480, 404), (95, 304),
+                (865, 304), (480, 274)],
+        physics={"fric": 0.5}, hazard="lava", hue=335),
+    "crumble": _arena("Hex-A-Gone", "\u2b22", HEX,
+                      spawns=[(k * 120 + 60, 150 - PH / 2 - 2) for k in range(8)],
+                      hazard="slime", hue=95),
+    "micro": _arena("Game Show", "\U0001f4fa", [
+        FLOOR, (60, 380, 180, 22), (720, 380, 180, 22), (390, 300, 180, 22),
+        (150, 200, 160, 22), (650, 200, 160, 22)], hue=280),
+    "snowball": _arena("Snow Forts", "\U0001f3f0", [
+        FLOOR, (40, 380, 180, 22), (740, 380, 180, 22), (400, 330, 160, 22),
+        (210, 240, 150, 22), (600, 240, 150, 22), (400, 140, 160, 22)],
+        physics={"fric": 0.6}, hue=190),
+    "paint": _arena("Paint Studio", "\U0001f3a8", [
+        FLOOR, (100, 400, 200, 22), (660, 400, 200, 22), (380, 320, 200, 22),
+        (60, 260, 180, 22), (720, 260, 180, 22), (380, 180, 200, 22)],
+        pads=[(455, 500, 50, 1100)], hue=320),
 }
+
+# The classic stage (still used before anyone has picked a game).
+LEVEL = ARENAS["buttons"]
+PLATFORMS = LEVEL["platforms"]
+SPAWNS = LEVEL["spawns"]
+
+
+def _sign(v: float) -> int:
+    return (v > 0) - (v < 0)
 
 
 def new_room_code(existing: set[str], rng: random.Random | None = None) -> str:
@@ -211,6 +317,7 @@ class Player:
     falling: bool = False   # in the pit right now (Bumper Brawl / Crumble)
     hit_by: str | None = None  # who shoved this player last, and when
     hit_at: float = -100.0
+    f: int = 1                 # which way they face (snowballs fly that way)
 
     def public(self) -> dict:
         return {"id": self.id, "name": self.name, "color": self.color,
@@ -275,7 +382,22 @@ class Room:
     # Crumble
     cracks: dict[int, float] = field(default_factory=dict)  # platform -> standing time left
     crack_level: dict[int, int] = field(default_factory=dict)  # platform -> 1..4 (for drawing)
-    gone: dict[int, float] = field(default_factory=dict)    # platform -> comes back at
+    gone: dict[int, float] = field(default_factory=dict)    # platform -> comes back at (inf: never)
+    # Pencil Rain shelters
+    shelter_hp: dict[int, int] = field(default_factory=dict)
+    # Perfect Match: reveal -> blank + call -> drop
+    reveal_ends: float = 0.0
+    # Micro Mayhem
+    micro: dict | None = None     # the current micro game (see _new_micro)
+    micro_next: float = 0.0
+    micros: int = 0
+    # Snowball Fight
+    balls: dict[str, list] = field(default_factory=dict)  # id -> [x, y, vx, vy, owner]
+    last_throw: dict[str, float] = field(default_factory=dict)
+    _ball_seq: int = 0
+    # Paint Party: platform -> owner id per cell
+    paint: dict[int, list] = field(default_factory=dict)
+    _paint_clock: float = 0.0
     # called with (mode, results) when a round ends; results are humans with a scoreboard key
     on_round_end: Callable[[str, list[dict]], None] | None = None
     _block_seq: int = 0
@@ -286,6 +408,15 @@ class Room:
     _last_update: float | None = None
     _survive_clock: float = 0.0
 
+    @property
+    def level(self) -> dict:
+        """The arena of the game that's picked (every game has its own)."""
+        return ARENAS[self.mode]
+
+    @property
+    def plats(self) -> list:
+        return ARENAS[self.mode]["platforms"]
+
     # -- membership -------------------------------------------------------
     def add_player(self, name: str, bot: bool = False, key: str | None = None) -> Player:
         if len(self.players) >= MAX_PLAYERS:
@@ -294,8 +425,8 @@ class Room:
         color = next((c for c in COLORS if c not in used), COLORS[0])
         pid = "".join(self.rng.choice(string.ascii_lowercase + string.digits)
                       for _ in range(8))
-        idx = len(self.players) % len(SPAWNS)
-        x, y = SPAWNS[idx]
+        spawns = self.level["spawns"]
+        x, y = spawns[len(self.players) % len(spawns)]
         player = Player(id=pid, name=clean_name(name), color=color, x=x, y=y, bot=bot,
                         key=None if bot else key)
         # Joining mid-way through an elimination game: watch as a ghost.
@@ -309,7 +440,7 @@ class Room:
         taken = {p.name for p in self.players.values()}
         names = [n for n in BOT_NAMES if n not in taken] or ["Bot"]
         player = self.add_player(self.rng.choice(names), bot=True)
-        body = Bot(LEVEL, random.Random(self.rng.random()))
+        body = Bot(self.level, random.Random(self.rng.random()))
         body.place(player.x, player.y)
         self.bots[player.id] = body
         return player
@@ -336,6 +467,11 @@ class Room:
         if mode not in MODES or self.state == "playing":
             return False
         self.mode = mode
+        spawns = self.level["spawns"]
+        for i, (pid, body) in enumerate(self.bots.items()):  # bots move to the new arena
+            body.set_level(self.level)
+            body.place(*spawns[i % len(spawns)])
+            self.players[pid].x, self.players[pid].y = body.x, body.y
         return True
 
     def set_theme(self, theme: str) -> bool:
@@ -363,14 +499,17 @@ class Room:
         self.wave_gap = None
         self._survive_clock = 0.0
         self._reset_extras()
-        spawns = SPAWNS[:]
+        spawns = list(self.level["spawns"])
         self.rng.shuffle(spawns)
         for i, p in enumerate(self.players.values()):
             p.score, p.out, p.lives = 0, False, ROPE_LIVES if self.mode == "rope" else LIVES
             p.falling, p.hit_by = False, None
+            if self.mode == "micro":
+                p.lives = MICRO_LIVES
             p.safe_until, p.hill_time = 0.0, 0.0
             if p.id in self.bots:
                 x, y = spawns[i % len(spawns)]
+                self.bots[p.id].set_level(self.level)
                 self.bots[p.id].place(x, y)
                 p.x, p.y = x, y
         self.started_with = len(self.players)
@@ -383,9 +522,14 @@ class Room:
         elif self.mode == "rain":
             self.next_drop = now + 1.5
             self.next_wave = now + WAVE_FIRST
+            self.shelter_hp = {i: SHELTER_HP for i, pl in enumerate(self.plats) if pl[3] < 30}
         elif self.mode == "color":
-            self.panels = [self.rng.randrange(COLOR_COUNT) for _ in PLATFORMS]
+            self.panels = [self.rng.randrange(COLOR_COUNT) for _ in self.plats]
             self.call_next = now + COLOR_FIRST
+        elif self.mode == "micro":
+            self.micro_next = now + MICRO_FIRST
+        elif self.mode == "paint":
+            self.paint = {i: [None] * max(1, round(pl[2] / CELL)) for i, pl in enumerate(self.plats)}
         elif self.mode == "blocks":
             while len(self.blocks) < BLOCKS_ON:
                 self._new_block()
@@ -405,6 +549,12 @@ class Room:
         self.cracks.clear()
         self.crack_level.clear()
         self.gone.clear()
+        self.shelter_hp.clear()
+        self.micro, self.micros = None, 0
+        self.balls.clear()
+        self.last_throw.clear()
+        self.paint = {}
+        self._paint_clock = 0.0
 
     def _end_round(self) -> None:
         self.state = "results"
@@ -465,7 +615,7 @@ class Room:
         taken = set(self.coins.values())
         # Never drop a fresh button right next to someone; update() tops the
         # board up again once they've moved on.
-        free = [s for s in COIN_SPOTS if s not in taken and all(
+        free = [s for s in self.level["spots"] if s not in taken and all(
             (p.x - s[0]) ** 2 + (p.y - s[1]) ** 2 >= 90 ** 2 for p in self.active())]
         self.rng.shuffle(free)
         limit = FRENZY_COINS if self.frenzy else MAX_COINS
@@ -485,7 +635,7 @@ class Room:
                 for k, v in self.coins.items()]
 
     # -- gameplay ---------------------------------------------------------
-    def move(self, pid: str, x: float, y: float) -> None:
+    def move(self, pid: str, x: float, y: float, f: object = None) -> None:
         p = self.players.get(pid)
         if p is None or p.bot:
             return
@@ -494,6 +644,8 @@ class Room:
             return
         p.x = min(max(x, -50.0), WIDTH + 50.0)
         p.y = min(max(y, -200.0), HEIGHT + 200.0)
+        if f in (1, -1):
+            p.f = f
 
     def grab(self, pid: str, cid: str) -> bool:
         p = self.players.get(pid)
@@ -526,6 +678,13 @@ class Room:
         b.stolen = False
         if self.mode == "star" and self.star_holder == b.id and now >= self.star_grace:
             self.star_holder, self.star_grace = a.id, now + STAR_GRACE
+        if self.mode == "micro" and self.micro and now >= self.micro["starts"]:
+            self.micro["done"].add(a.id)
+        if self.mode == "paint" and self.paint:
+            i = self.platform_under(b) if self.platform_under(b) is not None else self.standing_on(b)
+            if i is not None:
+                self._splash(a.id, i, b.x)
+                self._paint_scores()
         if b.score > 0 and self.mode in ("buttons", "crown", "blocks"):
             b.score -= 1
             a.score += 1
@@ -551,7 +710,12 @@ class Room:
             msg["power"] = self.knock_power()
         if self.mode == "star":
             msg["star"] = self.star_holder
+        if self.mode == "paint":
+            msg["paint"] = self.paint_state()
         return msg
+
+    def paint_state(self) -> dict:
+        return {str(i): cells for i, cells in self.paint.items()}
 
     def scores(self) -> dict[str, int]:
         return {p.id: p.score for p in self.players.values()}
@@ -596,7 +760,7 @@ class Room:
             events.append({"t": "bomb", "holder": self.bomb, "from": holder.id})
 
     def _pick_hill(self) -> int:
-        choices = [i for i in range(2, len(PLATFORMS)) if i != self.hill]
+        choices = [i for i, pl in enumerate(self.plats) if pl[3] < 30 and i != self.hill]
         return self.rng.choice(choices)
 
     def _move_hill(self, now: float) -> None:
@@ -607,7 +771,7 @@ class Room:
     def on_hill(self, p: Player) -> bool:
         if self.hill is None or p.out:
             return False
-        px, py, pw, _ = PLATFORMS[self.hill]
+        px, py, pw, _ = self.plats[self.hill]
         return px - 6 <= p.x <= px + pw + 6 and abs(p.y + PH / 2 - py) <= 6
 
     def _update_crown(self, now: float, dt: float, events: list) -> None:
@@ -647,7 +811,7 @@ class Room:
                 speed = self.rng.uniform(240, 330) + 160 * progress
                 self._drop_seq += 1
                 did = f"d{self._drop_seq}"
-                self.drops[did] = [x, -20.0, speed]
+                self.drops[did] = [x, -20.0, speed, False]
                 events.append({"t": "drop", "id": did, "x": round(x, 1), "y": -20,
                                "speed": round(speed, 1)})
         if now >= self.next_wave:
@@ -656,10 +820,18 @@ class Room:
         if self.wave_gap and now > self.wave_gap[1]:
             self.wave_gap = None
         for did, d in list(self.drops.items()):
+            prev = d[1]
             d[1] += d[2] * dt
             if d[1] > HEIGHT + 80:
                 del self.drops[did]
                 continue
+            shelter = self._shelter_hit(d[0], prev, d[1])
+            if shelter is not None:
+                self._damage_shelter(shelter, now, events)
+                if not d[3]:  # a wave pencil smashes straight through
+                    del self.drops[did]
+                    events.append({"t": "thunk", "drop": did, "index": shelter})
+                    continue
             for p in self.active():
                 if now < p.safe_until:
                     continue
@@ -671,6 +843,7 @@ class Room:
                     events.append({"t": "hit", "id": p.id, "drop": did,
                                    "lives": p.lives, "out": p.out})
                     break
+        self._restore_gone(now, events)
         self._survive_clock += dt
         if self._survive_clock >= 1.0:
             self._survive_clock -= 1.0
@@ -684,6 +857,39 @@ class Room:
             self._end_round()
             events.append({"t": "state", "room": self.snapshot(now)})
 
+    def _shelter_hit(self, x: float, prev_tip: float, tip: float) -> int | None:
+        """The shelter a pencil's tip crossed into this tick, if any."""
+        for i in self.shelter_hp:
+            px, py, pw, _ = self.plats[i]
+            if i not in self.gone and px <= x <= px + pw and prev_tip < py <= tip:
+                return i
+        return None
+
+    def sheltered(self, x: float, y: float) -> bool:
+        """Is there an intact shelter over a body standing at (x, y)?"""
+        return any(i not in self.gone and px + 8 <= x <= px + pw - 8 and py < y - PH / 2
+                   for i in self.shelter_hp for px, py, pw, _ in [self.plats[i]])
+
+    def _damage_shelter(self, i: int, now: float, events: list) -> None:
+        self.shelter_hp[i] -= 1
+        if self.shelter_hp[i] <= 0:
+            self.gone[i] = now + SHELTER_BACK
+            self.crack_level.pop(i, None)
+            events.append({"t": "crumble", "index": i})
+            return
+        level = min(4, SHELTER_HP - self.shelter_hp[i])
+        self.crack_level[i] = level
+        events.append({"t": "crack", "index": i, "level": level})
+
+    def _restore_gone(self, now: float, events: list) -> None:
+        """Bring back platforms whose time away is up."""
+        for i, t in list(self.gone.items()):
+            if now >= t:
+                del self.gone[i]
+                if i in self.shelter_hp:
+                    self.shelter_hp[i] = SHELTER_HP
+                events.append({"t": "restore", "index": i})
+
     def _pencil_wave(self, now: float, events: list) -> None:
         """A wall of pencils with a single gap to run to."""
         gap = self.rng.uniform(WAVE_GAP, WIDTH - WAVE_GAP)
@@ -694,61 +900,66 @@ class Room:
             if abs(x - gap) > WAVE_GAP / 2:
                 self._drop_seq += 1
                 did = f"d{self._drop_seq}"
-                self.drops[did] = [x, -160.0, float(WAVE_SPEED)]
+                self.drops[did] = [x, -160.0, float(WAVE_SPEED), True]
                 events.append({"t": "drop", "id": did, "x": round(x, 1), "y": -160,
-                               "speed": WAVE_SPEED})
+                               "speed": WAVE_SPEED, "heavy": True})
             x += 38.0
 
-    # Color Panic ------------------------------------------------------------
+    # Perfect Match ----------------------------------------------------------
     def standing_on(self, p: Player) -> int | None:
         """The platform under the player's feet (or the one they're about to land on)."""
         feet = p.y + PH / 2
-        under = [(py, i) for i, (px, py, pw, _) in enumerate(PLATFORMS)
-                 if px - 8 <= p.x <= px + pw + 8 and py >= feet - 8]
+        under = [(py, i) for i, (px, py, pw, _) in enumerate(self.plats)
+                 if i not in self.gone and px - 8 <= p.x <= px + pw + 8 and py >= feet - 8]
         return min(under)[1] if under else None
 
     def call_seconds(self) -> float:
-        return max(2.6, 5.0 - 0.25 * self.calls)
+        """How long you get to find the called colour once the tiles go blank."""
+        return max(2.2, 4.0 - 0.2 * self.calls)
+
+    def show_seconds(self) -> float:
+        """How long the colours are shown before they go blank."""
+        return max(1.2, 3.0 - 0.15 * self.calls)
 
     def _new_call(self, now: float, events: list) -> None:
         color = self.rng.randrange(COLOR_COUNT)
-        safe = 3 if self.calls < 3 else 2 if self.calls < 7 else 1
-        chosen = set(self.rng.sample(range(len(PLATFORMS)), safe))
+        n = len(self.plats)
+        safe = 4 if self.calls < 3 else 3 if self.calls < 6 else 2
+        chosen = set(self.rng.sample(range(n), min(safe, n)))
         others = [c for c in range(COLOR_COUNT) if c != color]
-        self.panels = [color if i in chosen else self.rng.choice(others)
-                       for i in range(len(PLATFORMS))]
+        self.panels = [color if i in chosen else self.rng.choice(others) for i in range(n)]
+        show = self.show_seconds()
         self.call_color = color
-        self.call_ends = now + self.call_seconds()
+        self.reveal_ends = now + show
+        self.call_ends = self.reveal_ends + self.call_seconds()
         self.calls += 1
         events.append({"t": "call", "color": color, "panels": self.panels,
-                       "in": round(self.call_ends - now, 2)})
+                       "show": round(show, 2), "in": round(self.call_ends - now, 2)})
 
     def _update_color(self, now: float, events: list) -> None:
+        self._restore_gone(now, events)
+        self._check_falls(now, events)
+        if self.state != "playing":
+            return
         if self.call_color is None:
-            if now >= self.call_next:
+            if now >= self.call_next and not self.gone:
                 self._new_call(now, events)
             return
         if now < self.call_ends:
             return
         color, self.call_color = self.call_color, None
-        self.call_next = now + COLOR_REST
         alive = self.active()
         safe = [p for p in alive if (i := self.standing_on(p)) is not None
                 and self.panels[i] == color]
-        # Everybody missed? Then nobody is out (it'd end the game on a shrug).
-        zapped = [p for p in alive if p not in safe] if safe else []
-        for p in zapped:
-            p.out = True
+        # Everybody missed? Then nothing drops (it'd end the game on a shrug).
+        dropped = [i for i, c in enumerate(self.panels) if c != color] if safe else []
+        for i in dropped:
+            self.gone[i] = now + DROP_SECONDS
+        self.call_next = now + (DROP_SECONDS if dropped else 0) + COLOR_REST
         for p in safe:
             p.score += 1
-        events.append({"t": "zap", "color": color, "out": [p.id for p in zapped],
+        events.append({"t": "zap", "color": color, "dropped": dropped,
                        "safe": [p.id for p in safe], "scores": self.scores()})
-        left = self.active()
-        if self.started_with > 1 and len(left) <= 1:
-            for p in left:
-                p.score += SURVIVOR_BONUS
-            self._end_round()
-            events.append({"t": "state", "room": self.snapshot(now)})
 
     # Block Party --------------------------------------------------------------
     def _new_block(self) -> dict | None:
@@ -800,9 +1011,9 @@ class Room:
 
     # Star Chase -----------------------------------------------------------------
     def _drop_star(self) -> None:
-        spots = [s for s in COIN_SPOTS if all(
+        spots = [s for s in self.level["spots"] if all(
             (p.x - s[0]) ** 2 + (p.y - s[1]) ** 2 >= 150 ** 2 for p in self.active())]
-        self.star = self.rng.choice(spots or COIN_SPOTS)
+        self.star = self.rng.choice(spots or self.level["spots"])
         self.star_holder = None
 
     def _update_star(self, now: float, dt: float, events: list) -> None:
@@ -856,18 +1067,18 @@ class Room:
         self.ropes += 1
         n = self.ropes
         # floor first, then higher levels join in, so nowhere stays safe for long
-        band = self.rng.randrange(min(len(ROPE_BANDS), 1 + max(0, n - 1) // 2))
+        band = self.rng.randrange(min(len(self.level["bands"]), 1 + max(0, n - 1) // 2))
         d = self.rng.choice((-1, 1))
         speed = float(min(900, 360 + 40 * n))
         lead = speed * 0.9 + 40  # starts off-screen so the warning shows for ~0.9 s
         x = -lead if d > 0 else WIDTH + lead
         self.rope = {"band": band, "x": x, "dir": d, "speed": speed}
-        top, bottom = ROPE_BANDS[band]
+        top, bottom = self.level["bands"][band]
         events.append({"t": "rope", "band": band, "top": top, "bottom": bottom,
                        "x": round(x, 1), "dir": d, "speed": speed})
 
     def rope_hits(self, p: Player, prev_x: float, x: float) -> bool:
-        top, bottom = ROPE_BANDS[self.rope["band"]]
+        top, bottom = self.level["bands"][self.rope["band"]]
         if not (p.y + PH / 2 > top + 4 and p.y - PH / 2 < bottom):
             return False
         lo, hi = min(prev_x, x), max(prev_x, x)
@@ -902,7 +1113,7 @@ class Room:
             events.append({"t": "rope_done", "scores": self.scores()})
             self._last_standing(now, events)
 
-    # Bumper Brawl / Crumble: falling in the pit ------------------------------------
+    # Bumper Brawl / Hex-A-Gone / Perfect Match: falling in the pit ------------------------------------
     def _check_falls(self, now: float, events: list) -> None:
         for p in list(self.players.values()):
             if self.state != "playing":
@@ -925,7 +1136,7 @@ class Room:
             else:
                 p.score = max(0, p.score - 1)  # jumped in by yourself
             p.out = self.sudden
-        else:  # crumble
+        else:  # Hex-A-Gone, Perfect Match
             p.out = True
         p.hit_by = None
         events.append({"t": "ko", "id": p.id, "by": by, "out": p.out,
@@ -960,45 +1171,240 @@ class Room:
     def platform_under(self, p: Player) -> int | None:
         """The platform the player is standing on right now (not mid-air)."""
         feet = p.y + PH / 2
-        for i, (px, py, pw, _) in enumerate(PLATFORMS):
+        for i, (px, py, pw, _) in enumerate(self.plats):
             if i not in self.gone and px - 6 <= p.x <= px + pw + 6 and abs(feet - py) <= 6:
                 return i
         return None
 
     def _update_crumble(self, now: float, dt: float, events: list) -> None:
-        busy = set()
+        """Hex-A-Gone: a tile you touch lights up and falls TILE_FUSE seconds later."""
         if now - self.round_started >= CRUMBLE_START:
-            busy = {i for p in self.active() if (i := self.platform_under(p)) is not None}
-        for i in busy | set(self.cracks):
-            full = FLOOR_CRACK_SECONDS if PLATFORMS[i][3] > 30 else CRACK_SECONDS
-            left = self.cracks.get(i, full) + (-dt if i in busy else CRACK_HEAL * full * dt)
-            if left >= full:  # healed up completely
-                self.cracks.pop(i, None)
-                self.crack_level.pop(i, None)
-                events.append({"t": "crack", "index": i, "level": 0})
-                continue
+            for p in self.active():
+                i = self.platform_under(p)
+                if i is not None and i not in self.cracks:
+                    self.cracks[i] = TILE_FUSE
+        for i, left in list(self.cracks.items()):
+            left -= dt
             if left <= 0:
-                self.cracks.pop(i, None)
+                del self.cracks[i]
                 self.crack_level.pop(i, None)
-                self.gone[i] = now + GONE_SECONDS
+                self.gone[i] = math.inf  # gone for good
                 events.append({"t": "crumble", "index": i})
                 continue
             self.cracks[i] = left
-            level = min(4, 1 + int((1 - left / full) * 4))
+            level = min(4, 1 + int((1 - left / TILE_FUSE) * 4))
             if level != self.crack_level.get(i):
                 self.crack_level[i] = level
                 events.append({"t": "crack", "index": i, "level": level})
                 for q in self.players.values():   # bots standing there start moving now
                     if q.id in self.bots and self.bots[q.id].stand == i:
                         self.bots[q.id].next_think = 0.0
-        for i, t in list(self.gone.items()):
-            if now >= t:
-                del self.gone[i]
-                events.append({"t": "restore", "index": i})
         self._check_falls(now, events)
         if self.state == "playing":
             self._survive_points(dt, events)
             self._last_standing(now, events)
+
+    # Micro Mayhem -----------------------------------------------------------------
+    def micro_window(self) -> float:
+        """Seconds you get to do it: shrinks as the round goes on."""
+        return max(2.0, 4.0 - 0.15 * self.micros)
+
+    def _new_micro(self, now: float, events: list) -> None:
+        alive = self.active()
+        kinds = [k for k, m in MICROS.items() if len(alive) >= m.get("min", 1)]
+        last = self.micro["kind"] if self.micro else None
+        kind = self.rng.choice([k for k in kinds if k != last] or kinds)
+        start = now + MICRO_INTRO
+        m = {"kind": kind, "starts": start, "ends": start + self.micro_window(),
+             "rev": self.micros >= 4 and self.rng.random() < 0.3,
+             "target": None, "radius": 0, "done": set(), "failed": set(), "anchor": {},
+             "check": start + 0.5}
+        if kind == "touch":
+            m["target"] = list(self.rng.choice(self.level["spots"]))
+        elif kind == "dodge":  # a bomb lands where the crowd is
+            p = self.rng.choice(alive) if alive else None
+            m["target"] = [p.x if p else WIDTH / 2, 470]
+            m["radius"] = 130
+        self.micro = m
+        self.micros += 1
+        for body in self.bots.values():
+            body.blunder = body.rng.random() < (1 - body.skill) * 0.5
+        events.append({"t": "micro", "kind": kind, "intro": MICRO_INTRO,
+                       "len": round(m["ends"] - start, 2), "rev": m["rev"],
+                       "target": m["target"], "radius": m["radius"], "n": self.micros})
+
+    def _micro_passes(self, p: Player) -> bool:
+        m, kind = self.micro, self.micro["kind"]
+        under = self.platform_under(p)
+        others = [q for q in self.active() if q is not p]
+        if kind in ("freeze", "move"):
+            return p.id not in m["failed"]
+        if kind in ("stomp", "touch"):
+            return p.id in m["done"]
+        if kind == "jump":
+            return under is None
+        if kind == "high":
+            return p.y + PH / 2 <= MICRO_HIGH
+        if kind == "floor":
+            return under is not None and self.plats[under][3] > 30
+        if kind == "lava":
+            return under is None or self.plats[under][3] < 30
+        if kind == "left":
+            return p.x < WIDTH / 3
+        if kind == "right":
+            return p.x > WIDTH * 2 / 3
+        if kind == "hug":
+            return any((q.x - p.x) ** 2 + (q.y - p.y) ** 2 <= 80 ** 2 for q in others)
+        if kind == "apart":
+            return all((q.x - p.x) ** 2 + (q.y - p.y) ** 2 > 160 ** 2 for q in others)
+        if kind == "dodge":
+            tx, ty = m["target"]
+            return (p.x - tx) ** 2 + (p.y - ty) ** 2 > m["radius"] ** 2
+        return True
+
+    def _update_micro(self, now: float, events: list) -> None:
+        m = self.micro
+        if m is None:
+            if now >= self.micro_next:
+                self._new_micro(now, events)
+            return
+        if now < m["starts"]:
+            return
+        alive = self.active()
+        if m["kind"] == "freeze" and now >= m["starts"] + 0.3:
+            for p in alive:
+                ax, ay = m["anchor"].setdefault(p.id, (p.x, p.y))
+                if abs(p.x - ax) > 12 or abs(p.y - ay) > 12:
+                    m["failed"].add(p.id)
+        elif m["kind"] == "move" and now >= m["check"]:
+            m["check"] = now + 0.5
+            for p in alive:
+                ax, ay = m["anchor"].get(p.id, (math.inf, math.inf))
+                if p.id in m["anchor"] and abs(p.x - ax) + abs(p.y - ay) < 25:
+                    m["failed"].add(p.id)
+                m["anchor"][p.id] = (p.x, p.y)
+        elif m["kind"] == "touch":
+            tx, ty = m["target"]
+            for p in alive:
+                if (p.x - tx) ** 2 + (p.y - ty) ** 2 <= (PICKUP_RADIUS + 8) ** 2 and p.id not in m["done"]:
+                    m["done"].add(p.id)
+                    events.append({"t": "micro_ok", "id": p.id})
+        if now < m["ends"]:
+            return
+        passed = [p for p in alive if self._micro_passes(p)]
+        failed = [p for p in alive if p not in passed] if passed else []
+        for p in passed:
+            p.score += 1
+        for p in failed:
+            p.lives -= 1
+            p.out = p.lives <= 0
+        self.micro = None
+        self.micro_next = now + MICRO_REST
+        events.append({"t": "verdict", "kind": m["kind"], "pass": [p.id for p in passed],
+                       "fail": [p.id for p in failed], "target": m["target"],
+                       "lives": {p.id: p.lives for p in self.players.values()},
+                       "out": [p.id for p in failed if p.out], "scores": self.scores()})
+        self._last_standing(now, events)
+
+    # Snowball Fight ---------------------------------------------------------------
+    def throw(self, pid: str, now: float | None = None, f: object = None) -> dict | None:
+        """Player `pid` throws a snowball the way they face. Returns the event to send."""
+        now = time.monotonic() if now is None else now
+        p = self.players.get(pid)
+        if (self.state != "playing" or self.mode != "snowball" or p is None or p.out
+                or now - self.last_throw.get(pid, -100.0) < THROW_COOLDOWN
+                or now - p.last_bonked < STUN_SECONDS):
+            return None
+        if f in (1, -1):
+            p.f = f
+        self.last_throw[pid] = now
+        self._ball_seq += 1
+        bid = f"s{self._ball_seq}"
+        x, y = p.x + p.f * 24, p.y - 12
+        self.balls[bid] = [x, y, p.f * BALL_SPEED, -BALL_LIFT, pid]
+        return {"t": "ball", "id": bid, "by": pid, "x": round(x, 1), "y": round(y, 1),
+                "vx": p.f * BALL_SPEED, "vy": -BALL_LIFT}
+
+    def _update_snowball(self, now: float, dt: float, events: list) -> None:
+        for bid, b in list(self.balls.items()):
+            hit = None
+            for _ in range(2):  # two small steps so a fast ball can't skip a body
+                h = dt / 2
+                b[3] += BALL_GRAVITY * h
+                b[0] += b[2] * h
+                b[1] += b[3] * h
+                if not (-40 < b[0] < WIDTH + 40) or b[1] > HEIGHT + 40:
+                    hit = "gone"
+                    break
+                if any(px <= b[0] <= px + pw and py - 4 <= b[1] <= py + ph
+                       for px, py, pw, ph in self.plats):
+                    hit = "wall"
+                    break
+                for p in self.active():
+                    if (p.id != b[4] and now >= p.safe_until
+                            and abs(p.x - b[0]) < PW / 2 + BALL_RADIUS
+                            and abs(p.y - b[1]) < PH / 2 + BALL_RADIUS):
+                        hit = p
+                        break
+                if hit:
+                    break
+            if not hit:
+                continue
+            del self.balls[bid]
+            if hit == "gone":
+                continue
+            msg = {"t": "splat", "id": bid, "x": round(b[0]), "y": round(b[1])}
+            if isinstance(hit, Player):
+                thrower = self.players.get(b[4])
+                if thrower is not None:
+                    thrower.score += 1
+                d = 1 if b[2] > 0 else -1
+                hit.last_bonked, hit.safe_until = now, now + 1.0
+                hit.knock = d
+                body = self.bots.get(hit.id)
+                if body is not None:
+                    body.knock(d * BALL_KNOCK, -250)
+                msg.update(hit=hit.id, by=b[4], dir=d, scores=self.scores())
+            events.append(msg)
+
+    # Paint Party --------------------------------------------------------------------
+    def _paint_cell(self, i: int, x: float) -> int:
+        px, _, pw, _ = self.plats[i]
+        n = len(self.paint[i])
+        return min(n - 1, max(0, int((x - px) / (pw / n))))
+
+    def _paint_scores(self) -> None:
+        counts: dict[str, int] = {}
+        for cells in self.paint.values():
+            for owner in cells:
+                if owner:
+                    counts[owner] = counts.get(owner, 0) + 1
+        for p in self.players.values():
+            p.score = counts.get(p.id, 0)
+
+    def _splash(self, pid: str, i: int, x: float) -> list:
+        """Paint the cells around x on platform i (a stomp's splash)."""
+        c = self._paint_cell(i, x)
+        changed = []
+        for k in range(c - SPLASH, c + SPLASH + 1):
+            if 0 <= k < len(self.paint[i]) and self.paint[i][k] != pid:
+                self.paint[i][k] = pid
+                changed.append([i, k, pid])
+        return changed
+
+    def _update_paint(self, now: float, events: list) -> None:
+        changed = []
+        for p in self.active():
+            i = self.platform_under(p)
+            if i is None:
+                continue
+            c = self._paint_cell(i, p.x)
+            if self.paint[i][c] != p.id:
+                self.paint[i][c] = p.id
+                changed.append([i, c, p.id])
+        if changed:
+            self._paint_scores()
+            events.append({"t": "paint", "cells": changed, "scores": self.scores()})
 
     # -- bots -----------------------------------------------------------------
     def _bot_goal(self, p: Player, bot: Bot, now: float) -> None:
@@ -1007,11 +1413,24 @@ class Room:
                 bot.goal = (self.wave_gap[0] + bot.offset * 30, bot.y)
                 bot.next_think = now + 0.1
                 return
-            safe_x = bot.dodge(self.drops.values())
+            head = p.y - PH / 2
+            threats = [(d[0], d[1], d[2]) for d in self.drops.values()
+                       if d[3] or not any(i not in self.gone and px <= d[0] <= px + pw and d[1] < py < head
+                                          for i in self.shelter_hp for px, py, pw, _ in [self.plats[i]])]
+            safe_x = bot.dodge(threats)
             if safe_x is not None:
                 bot.goal = (safe_x, bot.y)
                 bot.next_think = now + 0.1
                 return
+            if not self.sheltered(p.x, p.y) and now >= bot.next_think:
+                roofs = [i for i in self.shelter_hp if i not in self.gone and self.shelter_hp[i] > 1]
+                if roofs and self.rng.random() < bot.skill:
+                    px, py, pw, _ = self.plats[min(roofs, key=lambda i: abs(
+                        self.plats[i][0] + self.plats[i][2] / 2 - p.x) + self.rng.uniform(0, 120))]
+                    floor = self.plats[0]
+                    bot.goal = (px + pw / 2 + bot.offset * (pw / 2 - 30), floor[1] - PH / 2)
+                    bot.next_think = now + 0.6
+                    return
         if now < bot.next_think and bot.goal is not None:
             return
         bot.next_think = now + 0.15 + (1 - bot.skill) * 0.5
@@ -1020,7 +1439,7 @@ class Room:
         def wander():
             if (bot.goal is None or abs(bot.goal[0] - bot.x) < 20
                     or self.rng.random() < 0.03):
-                sx, sy = self.rng.choice(SPAWNS)
+                sx, sy = self.rng.choice(self.level["spawns"])
                 bot.goal = (sx + self.rng.uniform(-40, 40), sy)
 
         def nearest(cands):
@@ -1045,24 +1464,54 @@ class Room:
             else:
                 wander()
         elif self.mode == "crown" and self.hill is not None:
-            px, py, pw, _ = PLATFORMS[self.hill]
+            px, py, pw, _ = self.plats[self.hill]
             bot.goal = (px + pw / 2 + bot.offset * (pw / 2 - 25), py - PH / 2)
             target = nearest([q for q in others if self.on_hill(q)])
             if target and self.on_hill(p) and self.rng.random() < 0.3 * bot.skill:
                 bot.goal = (target.x, target.y - 60)
         elif self.mode == "color":
-            if self.call_color is not None and now >= self.call_ends - self.call_seconds() \
-                    + 0.25 + (1 - bot.skill) * 0.9:
-                spots = [i for i, c in enumerate(self.panels) if c == self.call_color]
-                if bot.target not in [str(i) for i in spots]:
-                    best = min(spots, key=lambda i: abs(PLATFORMS[i][0] + PLATFORMS[i][2] / 2 - p.x)
-                               + 1.5 * abs(PLATFORMS[i][1] - p.y) + self.rng.uniform(0, 60))
-                    bot.target = str(best)
-                px, py, pw, _ = PLATFORMS[int(bot.target)]
+            # Perfect Match: the colour is only "known" once the tiles go blank, and a
+            # sloppier bot may remember the wrong tile.
+            if self.call_color is not None and now >= self.reveal_ends + 0.2 + (1 - bot.skill) * 0.8:
+                tag = f"{self.calls}:"
+                if not str(bot.target or "").startswith(tag):
+                    spots = [i for i, c in enumerate(self.panels) if c == self.call_color]
+                    if self.rng.random() < (1 - bot.skill) * 0.4:
+                        spots = list(range(len(self.plats)))
+                    best = min(spots, key=lambda i: abs(self.plats[i][0] + self.plats[i][2] / 2 - p.x)
+                               + 1.5 * abs(self.plats[i][1] - p.y) + self.rng.uniform(0, 60))
+                    bot.target = f"{tag}{best}"
+                px, py, pw, _ = self.plats[int(bot.target.split(":")[1])]
                 bot.goal = (px + pw / 2 + bot.offset * (pw / 2 - 25), py - PH / 2)
-            elif self.call_color is None:
+            elif self.call_color is None and not self.gone:
                 bot.target = None
                 wander()
+        elif self.mode == "micro":
+            self._micro_goal(p, bot, now, others, wander, nearest)
+        elif self.mode == "snowball":
+            target = nearest(others)
+            if target is None:
+                wander()
+            else:  # keep a throwing distance, on the same level
+                side = 1 if p.x >= target.x else -1
+                if not 120 < abs(p.x - target.x) < 420 or abs(p.y - target.y) > 40:
+                    gx = min(max(target.x + side * 260, 30), WIDTH - 30)
+                    bot.goal = (gx, target.y)
+                else:
+                    bot.goal = (p.x, p.y)
+        elif self.mode == "paint" and self.paint:
+            def cell_spot(i, c):
+                px, py, pw, _ = self.plats[i]
+                return px + (c + 0.5) * pw / len(self.paint[i]), py - PH / 2
+            if True:  # re-pick every think: the nearest cell that isn't ours yet
+                cells = [(i, c) for i, row in self.paint.items() for c, o in enumerate(row) if o != p.id]
+                if cells:
+                    i, c = min(cells, key=lambda ic: math.dist(cell_spot(*ic), (p.x, p.y))
+                               * (0.7 if self.paint[ic[0]][ic[1]] else 1.0) + self.rng.uniform(0, 160))
+                    bot.goal = cell_spot(i, c)
+                    bot.target = f"{i}:{c}"
+                else:
+                    wander()
         elif self.mode == "blocks" and self.blocks:
             if bot.target not in self.blocks:
                 bot.target = min(self.blocks, key=lambda b: (
@@ -1075,7 +1524,7 @@ class Room:
             if holder is p:
                 chaser = nearest(others)
                 if chaser and (chaser.x - p.x) ** 2 + (chaser.y - p.y) ** 2 < 300 ** 2:
-                    bot.goal = max(SPAWNS, key=lambda s: (s[0] - chaser.x) ** 2
+                    bot.goal = max(self.level["spawns"], key=lambda s: (s[0] - chaser.x) ** 2
                                    + (s[1] - chaser.y) ** 2 + self.rng.uniform(0, 30000))
                 else:
                     wander()
@@ -1087,25 +1536,25 @@ class Room:
                 wander()
         elif self.mode == "crumble":
             def risky(i):
-                return i in self.gone or self.crack_level.get(i, 0) >= 2
+                return i in self.gone or i in self.cracks
             if bot.target is None or risky(int(bot.target)):
-                ok = [i for i in range(len(PLATFORMS)) if not risky(i) and i != bot.stand] or \
-                     [i for i in range(len(PLATFORMS)) if i not in self.gone and i != bot.stand]
+                ok = [i for i in range(len(self.plats)) if not risky(i) and i != bot.stand] or \
+                     [i for i in range(len(self.plats)) if i not in self.gone and i != bot.stand]
                 taken = {b.target for b in self.bots.values() if b is not bot}
                 if ok:  # nearest healthy platform, preferably one no other bot is heading for
-                    bot.target = str(min(ok, key=lambda i: abs(PLATFORMS[i][0] + PLATFORMS[i][2] / 2 - p.x)
-                                         + abs(PLATFORMS[i][1] - p.y) + 60 * self.crack_level.get(i, 0)
+                    bot.target = str(min(ok, key=lambda i: abs(self.plats[i][0] + self.plats[i][2] / 2 - p.x)
+                                         + abs(self.plats[i][1] - p.y) + 60 * self.crack_level.get(i, 0)
                                          + (250 if str(i) in taken else 0) + self.rng.uniform(0, 150)))
             if bot.target is not None:
-                px, py, pw, _ = PLATFORMS[int(bot.target)]
+                px, py, pw, _ = self.plats[int(bot.target)]
                 bot.goal = (px + pw / 2 + bot.offset * (pw / 2 - 25), py - PH / 2)
         elif self.mode == "bumper":
-            # go after whoever is nearest the pit, and bump them in
-            target = min(others, key=lambda q: abs(q.x - WIDTH / 2) + abs(q.x - p.x) * 0.5
+            # go after whoever is nearest the edge of the ring, and bump them off
+            target = min(others, key=lambda q: -abs(q.x - WIDTH / 2) + abs(q.x - p.x) * 0.5
                          + self.rng.uniform(0, 80), default=None)
             if target and self.rng.random() < 0.5 + 0.4 * bot.skill:
-                side = 1 if target.x > WIDTH / 2 else -1
-                bot.goal = (target.x + side * 30, target.y)
+                side = 1 if target.x > WIDTH / 2 else -1   # push outwards: come from the inside
+                bot.goal = (target.x - side * 30, target.y)
             else:
                 wander()
         elif self.mode == "potato" and self.bomb:
@@ -1115,12 +1564,67 @@ class Room:
                 if target:
                     bot.goal = (target.x, target.y)
             elif holder and (holder.x - p.x) ** 2 + (holder.y - p.y) ** 2 < 320 ** 2:
-                bot.goal = max(SPAWNS, key=lambda s: (s[0] - holder.x) ** 2
+                bot.goal = max(self.level["spawns"], key=lambda s: (s[0] - holder.x) ** 2
                                + (s[1] - holder.y) ** 2 + self.rng.uniform(0, 30000))
             else:
                 wander()
         else:
             wander()
+
+    def _micro_goal(self, p, bot, now, others, wander, nearest) -> None:
+        m = self.micro
+        if m is None or getattr(bot, "blunder", False):
+            wander()
+            return
+        kind, floor = m["kind"], next((pl for pl in self.plats if pl[3] > 30), self.plats[0])
+        fy = floor[1] - PH / 2
+        if kind == "freeze":
+            bot.goal = (p.x, p.y) if now >= m["starts"] - 0.2 else bot.goal
+        elif kind in ("move", "jump"):
+            wander()
+        elif kind == "high":
+            tops = [pl for pl in self.plats if pl[1] <= MICRO_HIGH]
+            px, py, pw, _ = min(tops, key=lambda pl: abs(pl[0] + pl[2] / 2 - p.x) + abs(pl[1] - p.y))
+            bot.goal = (px + pw / 2 + bot.offset * (pw / 2 - 25), py - PH / 2)
+        elif kind == "floor":
+            bot.goal = (p.x, fy)
+        elif kind == "lava":
+            ledges = [pl for pl in self.plats if pl[3] < 30]
+            px, py, pw, _ = min(ledges, key=lambda pl: abs(pl[0] + pl[2] / 2 - p.x) + abs(pl[1] - p.y))
+            bot.goal = (px + pw / 2 + bot.offset * (pw / 2 - 25), py - PH / 2)
+        elif kind in ("left", "right"):
+            bot.goal = (150 + bot.offset * 60 if kind == "left" else WIDTH - 150 + bot.offset * 60, fy)
+        elif kind in ("stomp", "hug"):
+            q = nearest(others)
+            bot.goal = (q.x, q.y - (60 if kind == "stomp" else 0)) if q else bot.goal
+        elif kind == "apart":
+            bot.goal = max(self.level["spawns"], key=lambda sp: min(
+                [(sp[0] - q.x) ** 2 + (sp[1] - q.y) ** 2 for q in others] or [0]))
+        elif kind == "touch" and m["target"]:
+            bot.goal = tuple(m["target"])
+        elif kind == "dodge" and m["target"]:
+            tx = m["target"][0]
+            bot.goal = (80 if tx > WIDTH / 2 else WIDTH - 80, fy)
+
+    def _bot_snowball(self, p: Player, bot: Bot, now: float, events: list) -> None:
+        # duck an incoming snowball by jumping
+        if bot.ground and bot.rng.random() < bot.skill * 0.25:
+            for b in self.balls.values():
+                if b[4] != p.id and abs(b[1] - p.y) < 40 and 0 < (p.x - b[0]) * _sign(b[2]) < 160:
+                    bot.want_jump = True
+                    break
+        if now - self.last_throw.get(p.id, -100.0) < THROW_COOLDOWN + (1 - bot.skill) * 0.8:
+            return
+        for q in self.active():
+            if q is p or abs(q.y - p.y) > 45 or not 60 < abs(q.x - p.x) < 560:
+                continue
+            if bot.rng.random() < 0.15 + 0.25 * bot.skill:
+                bot.f = 1 if q.x > p.x else -1
+                p.f = bot.f
+                msg = self.throw(p.id, now)
+                if msg:
+                    events.append(msg)
+            break
 
     def _update_bots(self, now: float, dt: float, events: list) -> None:
         playing = self.state == "playing"
@@ -1135,18 +1639,30 @@ class Room:
                 if self.rope_hits(p, r["x"], r["x"]):
                     pass  # already on top of us
                 elif (p.x - r["x"]) * r["dir"] > 0:
-                    top, bottom = ROPE_BANDS[r["band"]]
+                    top, bottom = self.level["bands"][r["band"]]
                     level = p.y + PH / 2 > top + 4 and p.y - PH / 2 < bottom
                     eta = (p.x - r["x"]) * r["dir"] / r["speed"]
                     if level and eta < 0.22 + (1 - bot.skill) * bot.offset * 0.35:
                         bot.want_jump = True
+            if playing and self.mode == "micro" and self.micro and not p.out and bot.ground:
+                left = self.micro["ends"] - now
+                if self.micro["kind"] == "jump" and not bot.blunder and 0.2 < left < 0.45:
+                    bot.want_jump = True
+                elif self.micro["kind"] == "freeze" and now >= self.micro["starts"] - 0.2:
+                    bot.dir, bot.want_jump = 0, False
+            if playing and self.mode == "snowball" and not p.out:
+                self._bot_snowball(p, bot, now, events)
             run = RUN * (1.15 if self.bomb == pid else STAR_SLOW if self.star_holder == pid else 1.0)
             if bot.physics(dt, run, stunned, self.gone):
-                if (self.state == "playing" and self.mode in ("bumper", "crumble")
+                if (self.state == "playing" and self.mode in PIT_MODES
                         and not p.out and not p.falling):
                     self._fell(p, now, events)
+                if self.state == "playing" and self.star_holder == pid:
+                    self._drop_star()
+                    events.append({"t": "star", "holder": None, "x": self.star[0],
+                                   "y": self.star[1], "dropped": pid})
                 p.falling = False
-                bot.place(*self.rng.choice(SPAWNS))
+                bot.place(*self.rng.choice(self.level["spawns"]))
             p.x, p.y = bot.x, bot.y
             if playing and self.mode == "buttons":
                 for cid, (cx, cy) in list(self.coins.items()):
@@ -1174,7 +1690,7 @@ class Room:
                     head = q.y - PH / 2
                     if q is p or abs(q.x - p.x) >= PW * 0.8 or not head - 4 < feet < head + 18:
                         continue
-                    bot.vy = -JUMP_V * 0.7
+                    bot.vy = -JUMP_V * bot.phys["jump"] * 0.7
                     if playing and self.stomp(pid, q.id, now):
                         events.append(self.bonk_event(pid, q.id))
                     break
@@ -1219,12 +1735,19 @@ class Room:
                 self._update_bumper(now, events)
             elif self.mode == "crumble":
                 self._update_crumble(now, dt, events)
+            elif self.mode == "micro":
+                self._update_micro(now, events)
+            elif self.mode == "snowball":
+                self._update_snowball(now, dt, events)
+            elif self.mode == "paint":
+                self._update_paint(now, events)
         self._update_bots(now, dt, events)
         if self.tick(now):
             events.append({"t": "state", "room": self.snapshot(now)})
         return events
 
     def snapshot(self, now: float | None = None) -> dict:
+        t = time.monotonic() if now is None else now
         return {
             "code": self.code,
             "state": self.state,
@@ -1241,7 +1764,7 @@ class Room:
             "hillNext": self.hill_next,
             "king": self.king,
             "drops": [{"id": k, "x": round(d[0], 1), "y": round(d[1], 1),
-                       "speed": round(d[2], 1)} for k, d in self.drops.items()],
+                       "speed": round(d[2], 1), "heavy": d[3]} for k, d in self.drops.items()],
             "panels": self.panels,
             "callColor": self.call_color,
             "callLeft": round(max(0.0, self.call_ends - (time.monotonic() if now is None else now)), 2)
@@ -1250,10 +1773,19 @@ class Room:
             "star": list(self.star) if self.star else None,
             "starHolder": self.star_holder,
             "starRush": self.star_rush,
-            "rope": ({"band": self.rope["band"], "top": ROPE_BANDS[self.rope["band"]][0],
-                      "bottom": ROPE_BANDS[self.rope["band"]][1], "x": round(self.rope["x"], 1),
+            "rope": ({"band": self.rope["band"], "top": self.level["bands"][self.rope["band"]][0],
+                      "bottom": self.level["bands"][self.rope["band"]][1], "x": round(self.rope["x"], 1),
                       "dir": self.rope["dir"], "speed": self.rope["speed"]} if self.rope else None),
             "sudden": self.sudden,
             "cracks": {str(i): level for i, level in self.crack_level.items()},
             "gone": sorted(self.gone),
+            "revealLeft": round(max(0.0, self.reveal_ends - t), 2) if self.call_color is not None else None,
+            "micro": ({"kind": self.micro["kind"], "rev": self.micro["rev"],
+                       "target": self.micro["target"], "radius": self.micro["radius"],
+                       "startsIn": round(self.micro["starts"] - t, 2),
+                       "len": round(self.micro["ends"] - self.micro["starts"], 2)}
+                      if self.micro else None),
+            "balls": [{"id": k, "x": round(b[0], 1), "y": round(b[1], 1), "vx": round(b[2]),
+                       "vy": round(b[3]), "by": b[4]} for k, b in self.balls.items()],
+            "paint": self.paint_state(),
         }

@@ -1,9 +1,9 @@
-"""Color Panic, Block Party and Star Chase."""
+"""Perfect Match, Block Party, Star Chase, Micro Mayhem, Snowball Fight, Paint Party."""
 
 import random
 
-from game import (BLOCKS_ON, BUMP_COOLDOWN, COLOR_FIRST, PH, PLATFORMS, STAR_GRACE,
-                  SURVIVOR_BONUS, Room)
+from game import (BALL_SPEED, BLOCKS_ON, BUMP_COOLDOWN, COLOR_FIRST, DROP_SECONDS, FALL_Y,
+                  MICRO_INTRO, MICRO_LIVES, PH, STAR_GRACE, SURVIVOR_BONUS, THROW_COOLDOWN, Room)
 
 
 def make_room(mode, humans=2, bots=0, seed=1):
@@ -15,65 +15,71 @@ def make_room(mode, humans=2, bots=0, seed=1):
     return room, people
 
 
-def stand_on(p, i, dx=0.0):
-    px, py, pw, _ = PLATFORMS[i]
+def stand_on(p, i, dx=0.0, room=None):
+    px, py, pw, _ = room.plats[i]
     p.x, p.y = px + pw / 2 + dx, py - PH / 2
 
 
-# -- Color Panic ----------------------------------------------------------------
-def test_color_call_zaps_whoever_is_on_the_wrong_colour():
+def run(room, start, end, step=0.05):
+    events, t = [], start
+    while t < end - 1e-9 and room.state == "playing":
+        t += step
+        events += room.update(t)
+    return events, t
+
+
+# -- Perfect Match ----------------------------------------------------------------
+def test_perfect_match_shows_then_drops_the_wrong_tiles():
     room, (a, b, c) = make_room("color", humans=3)
     room.start_round(now=0)
     events = room.update(COLOR_FIRST + 0.01)
     call = next(e for e in events if e["t"] == "call")
     color = call["color"]
-    assert call["panels"].count(color) == 3 and len(call["panels"]) == len(PLATFORMS)
+    assert call["panels"].count(color) == 4 and len(call["panels"]) == len(room.plats) == 12
+    assert 0 < call["show"] < call["in"]            # memorise first, then the call
     good = call["panels"].index(color)
-    bad = next(i for i, k in enumerate(call["panels"]) if k != color)
-    stand_on(a, good)
-    stand_on(b, good, dx=10)
-    stand_on(c, bad)
-    events = room.update(room.call_ends + 0.1)
+    bad = next(i for i, x in enumerate(call["panels"]) if x != color)
+    for p, i in ((a, good), (b, good), (c, bad)):
+        stand_on(p, i, room=room)
+    events, t = run(room, COLOR_FIRST + 0.01, COLOR_FIRST + call["in"] + 0.05)
     zap = next(e for e in events if e["t"] == "zap")
-    assert zap["out"] == [c.id] and set(zap["safe"]) == {a.id, b.id}
-    assert c.out and not a.out and a.score == 1 and c.score == 0
-    assert room.call_color is None and room.state == "playing"
+    assert set(zap["safe"]) == {a.id, b.id} and bad in zap["dropped"] and good not in zap["dropped"]
+    assert a.score == 1 and not c.out                # c is only out once they actually fall
+    assert room.standing_on(c) != bad
+    c.y = FALL_Y + 10
+    events, t = run(room, t, t + 0.1)
+    assert c.out and any(e["t"] == "ko" and e["id"] == c.id for e in events)
+    events, t = run(room, t, t + DROP_SECONDS + 0.1)
+    assert not room.gone and any(e["t"] == "restore" for e in events)
 
 
-def test_color_in_the_air_counts_the_platform_you_will_land_on():
+def test_perfect_match_in_the_air_counts_the_tile_you_will_land_on():
     room, (a, _) = make_room("color")
-    room.panels = [0] * len(PLATFORMS)
-    stand_on(a, 0)
-    a.y -= 80  # mid-jump above the floor
+    room.panels = [0] * len(room.plats)
+    stand_on(a, 0, room=room)
     assert room.standing_on(a) == 0
-    a.x, a.y = 480, 520  # down in the pit
-    assert room.standing_on(a) is None
+    a.y -= 60   # mid-jump over tile 0
+    assert room.standing_on(a) == 0
 
 
-def test_color_everybody_missing_knocks_nobody_out():
+def test_perfect_match_everybody_missing_drops_nothing():
     room, (a, b) = make_room("color")
     room.start_round(now=0)
-    room.update(COLOR_FIRST + 0.01)
-    for p in (a, b):
-        p.x, p.y = 480, 520  # in the pit
-    events = room.update(room.call_ends + 0.1)
+    events = room.update(COLOR_FIRST + 0.01)
+    call = next(e for e in events if e["t"] == "call")
+    bad = next(i for i, x in enumerate(call["panels"]) if x != call["color"])
+    stand_on(a, bad, room=room)
+    stand_on(b, bad, dx=10, room=room)
+    events, _ = run(room, COLOR_FIRST, COLOR_FIRST + call["in"] + 0.1)
     zap = next(e for e in events if e["t"] == "zap")
-    assert zap["out"] == [] and not a.out and not b.out
+    assert zap["dropped"] == [] and not room.gone and not a.out and not b.out
 
 
-def test_color_last_one_standing_wins_and_calls_speed_up():
-    room, (a, b) = make_room("color")
-    room.start_round(now=0)
-    first = room.call_seconds()
-    room.update(COLOR_FIRST + 0.01)
-    assert room.call_seconds() < first
-    good = room.panels.index(room.call_color)
-    bad = next(i for i, k in enumerate(room.panels) if k != room.call_color)
-    stand_on(a, good)
-    stand_on(b, bad)
-    room.update(COLOR_FIRST + 10)
-    assert room.state == "results" and a.score == 1 + SURVIVOR_BONUS
-    assert a.party == 3
+def test_perfect_match_calls_speed_up():
+    room, _ = make_room("color")
+    first = room.call_seconds(), room.show_seconds()
+    room.calls = 10
+    assert room.call_seconds() < first[0] and room.show_seconds() < first[1]
 
 
 def test_color_latecomers_watch_as_ghosts():
@@ -169,7 +175,7 @@ def test_star_drops_when_the_holder_falls_in_the_pit_and_rush_doubles():
     room, (a, _) = make_room("star")
     room.start_round(now=0)
     room.star, room.star_holder = None, a.id
-    a.x, a.y = 480, 700
+    a.x, a.y = 480, 700   # in the moon base's pit
     events = room.update(1)
     assert room.star_holder is None and room.star is not None
     assert any(e["t"] == "star" and e.get("dropped") == a.id for e in events)
@@ -177,3 +183,110 @@ def test_star_drops_when_the_holder_falls_in_the_pit_and_rush_doubles():
     assert room.star_rush and any(e["t"] == "rush" for e in events)
     snap = room.snapshot(1)
     assert snap["starRush"] and snap["star"] and snap["starHolder"] is None
+
+
+# -- Micro Mayhem -------------------------------------------------------------------
+def test_micro_freeze_and_verdict():
+    room, (a, b) = make_room("micro")
+    room.start_round(now=0)
+    assert a.lives == MICRO_LIVES
+    events, t = run(room, 0, 1.6)
+    m = next(e for e in events if e["t"] == "micro")
+    room.micro["kind"] = "freeze"      # force a FREEZE!
+    stand_on(a, 0, room=room)
+    stand_on(b, 0, dx=200, room=room)
+    events, t = run(room, t, room.micro["starts"] + 0.5)
+    b.x += 40                          # b moves during the freeze
+    events, t = run(room, t, room.micro["ends"] + 0.05) if room.micro else (events, t)
+    verdict = next(e for e in events if e["t"] == "verdict")
+    assert verdict["pass"] == [a.id] and verdict["fail"] == [b.id]
+    assert a.score == 1 and b.lives == MICRO_LIVES - 1
+    assert m["intro"] == MICRO_INTRO and m["len"] > 0
+
+
+def test_micro_everyone_failing_costs_nobody_and_last_one_standing_wins():
+    room, (a, b) = make_room("micro")
+    room.start_round(now=0)
+    run(room, 0, 1.6)
+    room.micro["kind"] = "high"        # nobody is up high
+    for p in (a, b):
+        stand_on(p, 0, room=room)
+    events, t = run(room, 1.6, room.micro["ends"] + 0.05)
+    verdict = next(e for e in events if e["t"] == "verdict")
+    assert verdict["fail"] == [] and a.lives == b.lives == MICRO_LIVES
+    b.lives = 1
+    events, t = run(room, t, t + 2)
+    room.micro["kind"] = "left"
+    a.x, b.x = 100, 800
+    events, t = run(room, t, room.micro["ends"] + 0.05)
+    assert b.out and room.state == "results" and a.score >= 1 + SURVIVOR_BONUS
+
+
+def test_micro_stomp_counts_as_done():
+    room, (a, b) = make_room("micro")
+    room.start_round(now=0)
+    run(room, 0, 1.6)
+    room.micro["kind"] = "stomp"
+    t = room.micro["starts"] + 0.1
+    room.update(t)
+    b.x, b.y, a.x, a.y = 300, 475, 300, 430
+    assert room.stomp(a.id, b.id, now=t)
+    assert a.id in room.micro["done"] and b.id not in room.micro["done"]
+
+
+# -- Snowball Fight -------------------------------------------------------------------
+def test_snowballs_fly_hit_and_score():
+    room, (a, b) = make_room("snowball")
+    room.start_round(now=0)
+    stand_on(a, 0, dx=-200, room=room)
+    stand_on(b, 0, dx=0, room=room)
+    ball = room.throw(a.id, now=1, f=1)
+    assert ball and ball["vx"] == BALL_SPEED and ball["by"] == a.id
+    assert room.throw(a.id, now=1 + THROW_COOLDOWN / 2) is None        # cooldown
+    events, t = run(room, 1, 1.6)
+    splat = next(e for e in events if e["t"] == "splat")
+    assert splat["hit"] == b.id and splat["by"] == a.id and a.score == 1
+    assert not room.balls
+    # a ball thrown backwards at nobody hits a wall or leaves the stage, and scores nothing
+    assert room.throw(a.id, now=t + 1, f=-1)
+    run(room, t + 1, t + 3)
+    assert a.score == 1 and not room.balls
+
+
+def test_snowball_platforms_are_cover():
+    room, (a, b) = make_room("snowball")
+    room.start_round(now=0)
+    a.x, a.y = 130, 300                 # above the left fort platform (40..220, y=380)
+    b.x, b.y = 130, 475                 # under it
+    room.balls["x"] = [130.0, 340.0, 0.0, 300.0, a.id]   # dropping straight down onto it
+    events, _ = run(room, 0, 0.5)
+    assert any(e["t"] == "splat" and not e.get("hit") for e in events) and b.id and a.score == 0
+
+
+# -- Paint Party ----------------------------------------------------------------------
+def test_paint_claims_cells_and_stomps_splash():
+    room, (a, b) = make_room("paint")
+    room.start_round(now=0)
+    stand_on(a, 0, dx=-300, room=room)
+    stand_on(b, 0, dx=300, room=room)
+    events = room.update(0.05)
+    paint = next(e for e in events if e["t"] == "paint")
+    assert len(paint["cells"]) == 2 and a.score == 1 and b.score == 1
+    for dx in range(0, 200, 20):     # a walks along and paints a trail
+        a.x += 20
+        room.update(0.1 + dx / 1000)
+    assert a.score > 5
+    b.x, b.y, a.x, a.y = a.x, 475, a.x, 430      # b lands... no: a stomps b
+    a.y = b.y - 45
+    before = b.score
+    assert room.stomp(a.id, b.id, now=1)
+    assert room.bonk_event(a.id, b.id)["paint"]
+    assert a.score >= before
+
+
+def test_bots_play_every_mode_without_crashing():
+    from game import MODES
+    for mode in MODES:
+        room, _ = make_room(mode, humans=1, bots=3)
+        room.start_round(now=0)
+        run(room, 0, 40)

@@ -27,8 +27,22 @@ def _sign(v: float) -> int:
     return (v > 0) - (v < 0)
 
 
-def build_graph(platforms) -> dict[int, list[tuple[int, float]]]:
+DEFAULT_PHYSICS = {"g": 1.0, "jump": 1.0, "run": 1.0, "accel": 1.0, "fric": 1.0}
+
+
+def jump_reach(phys: dict | None = None) -> float:
+    """How far up a bot will jump in an arena with these physics multipliers."""
+    phys = phys or DEFAULT_PHYSICS
+    v, g = JUMP_V * phys.get("jump", 1.0), GRAVITY * phys.get("g", 1.0)
+    return min(JUMP_REACH * (v * v / (2 * g)) / (JUMP_V ** 2 / (2 * GRAVITY)), 260)
+
+
+def build_graph(platforms, phys: dict | None = None) -> dict[int, list[tuple[int, float]]]:
     """Which platform can a bot get to from which, and roughly how far it is."""
+    phys = phys or DEFAULT_PHYSICS
+    reach = jump_reach(phys)
+    # longer air time (floaty jumps) and faster running both widen the gaps you can clear
+    far = phys.get("run", 1.0) * (phys.get("jump", 1.0) / phys.get("g", 1.0))
     graph: dict[int, list[tuple[int, float]]] = {i: [] for i in range(len(platforms))}
     for i, (ax, ay, aw, _) in enumerate(platforms):
         for j, (bx, by, bw, _) in enumerate(platforms):
@@ -37,11 +51,11 @@ def build_graph(platforms) -> dict[int, list[tuple[int, float]]]:
             rise = ay - by  # > 0: b is higher up
             gap = max(bx - (ax + aw), ax - (bx + bw), 0)
             if rise > 0:
-                ok = rise <= JUMP_REACH and gap <= (170 if rise <= 100 else 40)
+                ok = rise <= reach and gap <= (170 * far if rise <= reach * 0.67 else 40)
             elif rise == 0:
-                ok = gap <= 170
+                ok = gap <= 170 * far
             else:
-                ok = gap <= 220
+                ok = gap <= 220 * far
             if ok:
                 cost = math.hypot(ax + aw / 2 - bx - bw / 2, ay - by) + 40
                 graph[i].append((j, cost))
@@ -89,9 +103,7 @@ class Bot:
     """Physics body plus a tiny path-follower for one bot."""
 
     def __init__(self, level: dict, rng: random.Random):
-        self.platforms = [tuple(p) for p in level["platforms"]]
-        self.width, self.height = level["width"], level["height"]
-        self.graph = build_graph(self.platforms)
+        self.set_level(level)
         self.rng = rng
         self.skill = rng.uniform(0.55, 0.95)
         self.offset = rng.uniform(-0.8, 0.8)  # where on a platform it likes to stand
@@ -102,6 +114,7 @@ class Bot:
         self.jump_buf = self.coyote = 0.0
         self.dir = 0
         self.want_jump = False
+        self.blunder = False  # Micro Mayhem: this bot misread the instruction
         self.air_x: float | None = None
         self.goal: tuple[float, float] | None = None
         self.target: str | None = None  # coin/player the bot is going for
@@ -110,6 +123,18 @@ class Bot:
         self.stuck_on: tuple | None = None
         self.panic_until = 0.0
         self.blocked: set[int] = set()  # platforms that are gone right now (Crumble)
+
+    def set_level(self, level: dict) -> None:
+        """Move to another arena (each game has its own layout and physics)."""
+        self.platforms = [tuple(p) for p in level["platforms"]]
+        self.width, self.height = level["width"], level["height"]
+        self.phys = {**DEFAULT_PHYSICS, **level.get("physics", {})}
+        self.pads = [tuple(p) for p in level.get("pads", [])]
+        self.belts = {int(i): v for i, v in level.get("belts", [])}
+        self.wrap = bool(level.get("wrap"))
+        self.graph = build_graph(self.platforms, self.phys)
+        self.reach = jump_reach(self.phys)
+        self.stand = None
 
     def place(self, x: float, y: float) -> None:
         self.x, self.y, self.vx, self.vy = float(x), float(y), 0.0, 0.0
@@ -195,7 +220,7 @@ class Bot:
         edge = px + pw if side > 0 else px
         self.dir = side
         self.air_x = nx + 40 if side > 0 else nx + nw - 40
-        if side * (edge - self.x) < 28 and side * self.vx > RUN * 0.8:
+        if side * (edge - self.x) < 28 and side * self.vx > RUN * self.phys["run"] * 0.8:
             self.want_jump = True
 
     def _on_goal_platform(self, gx, gy, cur) -> None:
@@ -207,7 +232,7 @@ class Bot:
             edge = px if gx < px else px + pw
             if off_edge and abs(edge - self.x) < 40:
                 self.want_jump = True  # e.g. a button hovering over the pit
-        if gy < self.y - 45 and abs(gx - self.x) < 30:
+        if gy < self.y - 45 and abs(gx - self.x) < 30 * self.phys["run"]:
             self.want_jump = True
 
     def dodge(self, drops) -> float | None:
@@ -240,7 +265,13 @@ class Bot:
 
     # -- physics (mirrors step() in main.js) ---------------------------------
     def physics(self, dt: float, run: float = RUN, stunned: bool = False, gone=()) -> bool:
-        """Advance the body. Returns True if it fell out of the level."""
+        """Advance the body. Returns True if it fell out of the level.
+
+        `run` is the top speed before the arena's own multiplier.
+        """
+        ph = self.phys
+        grav, jump_v = GRAVITY * ph["g"], JUMP_V * ph["jump"]
+        accel, fric, run = ACCEL * ph["accel"], FRICTION * ph["fric"], run * ph["run"]
         if self.want_jump and self.ground:
             self.jump_buf = 0.12
         n = max(1, math.ceil(dt / SUBSTEP - 1e-9))
@@ -248,33 +279,45 @@ class Bot:
         for _ in range(n):
             d = 0 if stunned else self.dir
             if d:
-                self.vx += d * ACCEL * h
+                self.vx += d * accel * h
                 self.f = d
             else:
-                self.vx -= _sign(self.vx) * min(abs(self.vx), FRICTION * h)
+                self.vx -= _sign(self.vx) * min(abs(self.vx), fric * h)
             if not stunned:  # a stunned body keeps its knockback until friction eats it
                 self.vx = max(-run, min(run, self.vx))
             self.jump_buf = max(0.0, self.jump_buf - h)
             self.coyote = 0.1 if self.ground else max(0.0, self.coyote - h)
             if self.jump_buf > 0 and self.coyote > 0 and not stunned:
-                self.vy = -JUMP_V
+                self.vy = -jump_v
                 self.jump_buf = self.coyote = 0.0
                 self.ground, self.stand = False, None
-            self.vy = min(self.vy + GRAVITY * h, 1400)
-            self.x = max(PW / 2, min(self.width - PW / 2, self.x + self.vx * h))
+            self.vy = min(self.vy + grav * h, 1400)
+            belt = self.belts.get(self.stand, 0.0) if self.ground else 0.0
+            x = self.x + (self.vx + belt) * h
+            if self.wrap:
+                x %= self.width
+            else:
+                x = max(PW / 2, min(self.width - PW / 2, x))
+            self.x = x
             prev_bottom = self.y + PH / 2
             self.y += self.vy * h
             self.ground, self.stand = False, None
             if self.vy >= 0:
-                for i, (px, py, pw, _) in enumerate(self.platforms):
-                    if i in gone:
-                        continue
-                    bottom = self.y + PH / 2
-                    if (self.x + PW / 2 > px and self.x - PW / 2 < px + pw
-                            and prev_bottom <= py + 1 and bottom >= py):
-                        self.y = py - PH / 2
-                        self.vy = 0.0
-                        self.ground, self.stand = True, i
+                bottom = self.y + PH / 2
+                for px, py, pw, power in self.pads:  # springs: land on one and get launched
+                    if self.x + PW / 2 > px and self.x - PW / 2 < px + pw and prev_bottom <= py + 1 and bottom >= py:
+                        self.y, self.vy = py - PH / 2, -power
+                        self.air_x = self.air_x if self.air_x is not None else self.x
+                        break
+                else:
+                    for i, (px, py, pw, _) in enumerate(self.platforms):
+                        if i in gone:
+                            continue
+                        if (self.x + PW / 2 > px and self.x - PW / 2 < px + pw
+                                and prev_bottom <= py + 1 and bottom >= py):
+                            self.y = py - PH / 2
+                            self.vy = 0.0
+                            self.ground, self.stand = True, i
         return self.y > self.height + 120
 
     def pose(self, stunned: bool) -> str:

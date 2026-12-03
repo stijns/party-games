@@ -1,6 +1,6 @@
 import random
 
-from game import (COIN_SPOTS, MAX_COINS, MAX_PLAYERS, ROUND_SECONDS, Room,
+from game import (ARENAS, MAX_COINS, MAX_PLAYERS, ROUND_SECONDS, Room,
                   clean_name, new_room_code)
 
 
@@ -55,7 +55,7 @@ def test_round_fills_coins_and_ends():
     assert room.state == "playing"
     assert a.score == 0
     assert len(room.coins) == MAX_COINS
-    assert all(spot in COIN_SPOTS for spot in room.coins.values())
+    assert all(spot in ARENAS["buttons"]["spots"] for spot in room.coins.values())
     assert not room.tick(now=100 + ROUND_SECONDS - 1)
     assert room.tick(now=100 + ROUND_SECONDS)
     assert room.state == "results" and not room.coins

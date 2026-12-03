@@ -1,8 +1,8 @@
 import random
 
 from bots import Bot, build_graph, platform_below, shortest_path
-from game import (FRENZY_COINS, FRENZY_SECONDS, GOLD_VALUE, LEVEL, LIVES,
-                  MAX_PLAYERS, MODES, PLATFORMS, PH, SIZZLE_SECONDS, WAVE_FIRST, WAVE_GAP,
+from game import (ARENAS, FRENZY_COINS, FRENZY_SECONDS, GOLD_VALUE, LEVEL, LIVES,
+                  MAX_PLAYERS, MODES, PLATFORMS, PH, SHELTER_HP, SIZZLE_SECONDS, WAVE_FIRST, WAVE_GAP,
                   Room)
 
 
@@ -64,18 +64,60 @@ def test_bot_moves_are_ignored_from_the_network():
     assert (bot.x, bot.y) == (x, y)
 
 
-def test_level_graph_lets_bots_reach_every_platform():
-    graph = build_graph(PLATFORMS)
-    for a in range(len(PLATFORMS)):
-        for b in range(len(PLATFORMS)):
-            assert shortest_path(graph, a, b), (a, b)
-    assert platform_below(PLATFORMS, 480, 110) == 7  # top platform
-    assert platform_below(PLATFORMS, 480, 420) in (0, 1)  # over the pit
+def test_every_arena_lets_bots_reach_every_platform():
+    assert set(ARENAS) == set(MODES)
+    for mode, arena in ARENAS.items():
+        plats = arena["platforms"]
+        graph = build_graph(plats, arena["physics"])
+        for a in range(len(plats)):
+            for b in range(len(plats)):
+                assert shortest_path(graph, a, b), (mode, a, b)
+        assert len(arena["spawns"]) >= 1 and arena["spots"]
+
+
+def test_platform_below():
+    plats = ARENAS["blocks"]["platforms"]
+    assert platform_below(plats, 480, 110) == 7  # top platform
+    assert platform_below(plats, 480, 420) in (0, 1)  # the floor
+
+
+def test_bot_physics_springs_belts_ice_and_wrap():
+    rng = random.Random(0)
+    body = Bot(ARENAS["potato"], rng)          # springs
+    x, y, w, power = ARENAS["potato"]["pads"][0]
+    body.place(x + w / 2, 400)
+    for _ in range(20):
+        body.physics(0.05)
+        if body.vy < 0:
+            break
+    assert body.vy < -900                       # launched
+    body = Bot(ARENAS["blocks"], rng)          # conveyor floor
+    body.place(100, 470)
+    for _ in range(20):
+        body.physics(0.05)
+    assert body.ground and body.x > 150         # carried right without walking
+    body = Bot(ARENAS["buttons"], rng)         # the screen wraps
+    body.place(20, 470)
+    body.dir = -1
+    for _ in range(10):
+        body.physics(0.05)
+    assert body.x > 800
+    ice, plain = Bot(ARENAS["crown"], rng), Bot(ARENAS["rope"], rng)
+    for b in (ice, plain):
+        b.place(480, 470)
+        for _ in range(10):
+            b.physics(0.05)
+        b.vx, b.dir = 300.0, 0
+        x0 = b.x
+        for _ in range(10):
+            b.physics(0.05)
+        b.slide = b.x - x0
+    assert ice.slide > 2 * plain.slide          # slippery
 
 
 def test_bot_physics_lands_and_jumps():
     body = Bot(LEVEL, random.Random(0))
-    body.place(100, 300)
+    body.place(200, 300)
     for _ in range(40):
         body.physics(0.05)
     assert body.ground and body.stand == 0 and body.y == PLATFORMS[0][1] - PH / 2
@@ -145,7 +187,7 @@ def test_hot_potato_bomb_moves_on_when_holder_leaves():
 def test_crown_hill_scores_while_standing_on_it_and_moves():
     room, (a, b), _ = make_room("crown")
     room.start_round(now=0)
-    px, py, pw, _ = PLATFORMS[room.hill]
+    px, py, pw, _ = room.plats[room.hill]
     a.x, a.y = px + pw / 2, py - PH / 2
     b.x, b.y = 5, 475
     if room.on_hill(b):  # pragma: no cover - floors are never the hill
@@ -252,7 +294,7 @@ def test_pencil_rain_hits_and_knocks_out():
     room.next_drop = 1e9  # place pencils by hand
     t = 0.0
     for hit in range(LIVES):
-        room.drops["x"] = [200.0, a.y - 40, 300.0]
+        room.drops["x"] = [200.0, a.y - 40, 300.0, False]
         t += 2.0  # past the grace period
         events = room.update(t)
         assert any(e["t"] == "hit" and e["id"] == a.id for e in events)
@@ -261,6 +303,29 @@ def test_pencil_rain_hits_and_knocks_out():
     # with only one left standing the round ends and the survivor gets a bonus
     assert room.state == "results"
     assert b.score > a.score
+
+
+def test_pencil_rain_shelters_catch_pencils_until_they_break():
+    room, (a, b), _ = make_room("rain")
+    room.start_round(now=0)
+    room.next_drop = room.next_wave = 1e9
+    sx, sy, sw, _ = room.plats[1]
+    a.x, a.y = sx + sw / 2, 475                   # under the first shelter
+    b.x, b.y = 900, 475
+    assert room.sheltered(a.x, a.y) and not room.sheltered(b.x, b.y)
+    t = 0.0
+    for k in range(SHELTER_HP):
+        room.drops[f"x{k}"] = [a.x, sy - 30, 600.0, False]
+        t += 0.2
+        events = room.update(t)
+        assert any(e["t"] == "thunk" for e in events) and a.lives == LIVES
+    assert 1 in room.gone and any(e["t"] == "crumble" and e["index"] == 1 for e in events)
+    assert not room.sheltered(a.x, a.y)
+    room.drops["heavy"] = [b.x, b.y - 80, 300.0, True]   # wave pencils go through anything
+    events = room.update(t + 0.2)
+    assert any(e["t"] == "hit" and e["id"] == b.id for e in events)
+    events = room.update(t + 8)
+    assert 1 not in room.gone and room.shelter_hp[1] == SHELTER_HP
 
 
 def test_pencil_rain_waves_leave_a_gap():

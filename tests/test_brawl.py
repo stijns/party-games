@@ -1,9 +1,9 @@
-"""Jump Rope, Bumper Brawl, Crumble and the all-time scoreboard store."""
+"""Jump Rope, Bumper Brawl, Hex-A-Gone and the all-time scoreboard store."""
 
 import random
 
-from game import (CRUMBLE_START, FALL_Y, HEIGHT, KO_POINTS, PH, PLATFORMS, ROPE_BANDS, ROPE_FIRST,
-                  SURVIVOR_BONUS, Room)
+from game import (ARENAS, CRUMBLE_START, FALL_Y, HEIGHT, KO_POINTS, PH, ROPE_FIRST, SURVIVOR_BONUS,
+                  TILE_FUSE, Room)
 from scoreboard import Scoreboard, player_key
 
 
@@ -16,8 +16,9 @@ def make_room(mode, humans=2, bots=0, seed=1):
     return room, people
 
 
-def stand_on(p, i, dx=0.0):
-    px, py, pw, _ = PLATFORMS[i]
+def stand_on(p, i, dx=0.0, room=None):
+    plats = room.plats if room else ARENAS["rope"]["platforms"]
+    px, py, pw, _ = plats[i]
     p.x, p.y = px + pw / 2 + dx, py - PH / 2
 
 
@@ -36,7 +37,7 @@ def test_rope_snags_whoever_is_on_its_level_and_scores_the_rest():
     assert a.lives == 2
     events = room.update(ROPE_FIRST + 0.01)
     rope = next(e for e in events if e["t"] == "rope")
-    assert rope["band"] == 0 and (rope["top"], rope["bottom"]) == ROPE_BANDS[0]
+    assert rope["band"] == 0 and (rope["top"], rope["bottom"]) == ARENAS["rope"]["bands"][0]
     stand_on(a, 0)            # on the floor: in the way
     stand_on(b, 2)            # up on a platform: safe from a floor sweep
     events, t = run(room, ROPE_FIRST + 0.01, ROPE_FIRST + 6)
@@ -61,8 +62,8 @@ def test_rope_last_one_standing_wins():
 def test_bumper_knockout_scores_for_whoever_shoved_you():
     room, (a, b) = make_room("bumper")
     room.start_round(now=0)
-    stand_on(a, 0, dx=150)
-    stand_on(b, 0, dx=170)
+    stand_on(a, 0, dx=150, room=room)
+    stand_on(b, 0, dx=170, room=room)
     events = room.update(0.05)
     shove = next(e for e in events if e["t"] == "shove")
     assert {shove["a"], shove["b"]} == {a.id, b.id}
@@ -81,7 +82,7 @@ def test_bumper_knockout_scores_for_whoever_shoved_you():
 def test_bumper_stomp_hits_harder_and_sudden_death_knocks_out():
     room, (a, b) = make_room("bumper")
     room.start_round(now=0)
-    b.x, b.y, a.x, a.y = 300, 475, 300, 430
+    b.x, b.y, a.x, a.y = 300, 405, 300, 360
     assert room.stomp(a.id, b.id, now=1)
     assert room.bonk_event(a.id, b.id)["power"] > 1
     events, _ = run(room, 1, 75)
@@ -92,24 +93,26 @@ def test_bumper_stomp_hits_harder_and_sudden_death_knocks_out():
     assert ko["by"] is None and ko["out"] and room.state == "results"
 
 
-# -- Crumble ----------------------------------------------------------------------
-def test_crumble_platform_cracks_falls_and_comes_back():
+# -- Hex-A-Gone -------------------------------------------------------------------
+def test_hex_tiles_fall_once_touched_and_never_come_back():
     room, (a, b) = make_room("crumble")
     room.start_round(now=0)
-    stand_on(a, 2)
-    stand_on(b, 3)
-    events, t = run(room, 0, CRUMBLE_START + 0.1)
-    assert {e["index"] for e in events if e["t"] == "crack"} == {2, 3}
-    b.y = 100                   # b hops off: platform 3 stays up and heals
-    events, t = run(room, t, CRUMBLE_START + 2.1)
-    assert 2 in room.gone and any(e["t"] == "crumble" and e["index"] == 2 for e in events)
-    assert room.snapshot(t)["gone"] == [2] and "3" not in room.snapshot(t)["cracks"]  # healed
+    assert len(room.plats) == 64 and all(h < 30 for *_, h in room.plats)
+    stand_on(a, 2, room=room)
+    stand_on(b, 5, room=room)
+    events, t = run(room, 0, CRUMBLE_START - 0.2)
+    assert not any(e["t"] == "crack" for e in events)     # a moment to look around first
+    events, t = run(room, t, CRUMBLE_START + 0.1)
+    assert {e["index"] for e in events if e["t"] == "crack"} == {2, 5}
+    b.y = 50                    # b hops off: the tile still falls (touched is touched)
+    events, t = run(room, t, CRUMBLE_START + TILE_FUSE + 0.2)
+    assert {2, 5} <= set(room.gone) and sum(e["t"] == "crumble" for e in events) == 2
     assert room.platform_under(a) is None
-    events, t = run(room, t, t + 5)
-    assert 2 not in room.gone and any(e["t"] == "restore" for e in events)
+    events, t = run(room, t, t + 20)
+    assert 2 in room.gone and not any(e["t"] == "restore" for e in events)
 
 
-def test_crumble_falling_in_is_out():
+def test_hex_falling_in_is_out():
     room, (a, b, c) = make_room("crumble", humans=3)
     room.start_round(now=0)
     a.y = HEIGHT + 100

@@ -77,8 +77,10 @@ async def test_host_picks_mode_and_adds_bots(client):
     a = await client.ws_connect("/ws")
     await a.send_json({"t": "create", "name": "Ann"})
     welcome = await a.receive_json()
-    assert set(welcome["modes"]) == {"buttons", "potato", "crown", "rain",
-                                     "color", "blocks", "star", "rope", "bumper", "crumble"}
+    assert set(welcome["modes"]) == {"buttons", "potato", "crown", "rain", "color", "blocks",
+                                     "star", "rope", "bumper", "crumble", "micro", "snowball",
+                                     "paint"}
+    assert set(welcome["arenas"]) == set(welcome["modes"])
     assert welcome["room"]["mode"] == "buttons"
 
     await a.send_json({"t": "mode", "mode": "potato"})

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from aiohttp import WSMsgType, web
 
-from game import LEVEL, MODES, THEMES, Room, clean_name, new_room_code
+from game import ARENAS, LEVEL, MODES, THEMES, Room, clean_name, new_room_code
 from scoreboard import Scoreboard, account_from_headers, clean_uid, player_key
 
 PUBLIC = Path(__file__).parent / "public"
@@ -83,14 +83,14 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
                 room, pid = rooms[code], player.id
                 app[SOCKETS].setdefault(code, {})[pid] = ws
                 await send(ws, {"t": "welcome", "you": pid, "key": key, "level": LEVEL,
-                                "modes": MODES, "themes": THEMES, "room": room.snapshot()})
+                                "arenas": ARENAS, "modes": MODES, "themes": THEMES, "room": room.snapshot()})
                 await broadcast(app, code, {"t": "joined", "player": player.public(),
                                             "host": room.host}, exclude=pid)
                 continue
 
             if kind == "pos":
                 try:
-                    room.move(pid, msg["x"], msg["y"])
+                    room.move(pid, msg["x"], msg["y"], msg.get("f"))
                 except (KeyError, TypeError, ValueError):
                     continue
                 out = {k: msg[k] for k in ("x", "y", "vx", "vy", "f", "s") if k in msg}
@@ -106,6 +106,10 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
                 hit = room.bump(pid, str(msg.get("id")))
                 if hit:
                     await broadcast(app, room.code, hit)
+            elif kind == "throw":
+                ball = room.throw(pid, f=msg.get("f"))
+                if ball:
+                    await broadcast(app, room.code, ball)
             elif kind == "stomp":
                 target = str(msg.get("target"))
                 if room.stomp(pid, target):
