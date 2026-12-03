@@ -190,6 +190,7 @@ COLORS = ["#ff6b5b", "#3fb8af", "#ffc94a", "#7d6bff",
 #   wrap     run off one side of the screen and come back on the other
 #   hazard   what fills the pit (lava, water, void, slime): only the look
 #   hue      colour shift for the backdrop, so every arena looks different
+#   deco     backdrop decoration drawn by the client (drawDeco in main.js)
 def _arena(name, icon, platforms, *, spawns=None, spots=None, **extra) -> dict:
     platforms = [tuple(p) for p in platforms]
     if spots is None:  # a few points above every platform (buttons, the star)
@@ -223,52 +224,53 @@ ARENAS = {
         (0, 500, 300, 40), (380, 500, 200, 40), (660, 500, 300, 40),
         (0, 390, 150, 22), (810, 390, 150, 22), (230, 380, 150, 22), (580, 380, 150, 22),
         (390, 280, 180, 22), (70, 260, 160, 22), (730, 260, 160, 22), (400, 160, 160, 22)],
-        wrap=True, belts=[[7, 110], [1, -110]], hazard="lava", hue=0),
+        wrap=True, belts=[[7, 110], [1, -110]], hazard="lava", hue=0, deco="portals"),
     "potato": _arena("Bouncy Castle", "\U0001f3f0", [
         FLOOR, (140, 390, 170, 22), (650, 390, 170, 22), (395, 300, 170, 22),
         (40, 250, 150, 22), (770, 250, 150, 22), (400, 150, 160, 22)],
-        pads=[(55, 500, 70, 1150), (445, 500, 70, 1150), (835, 500, 70, 1150)], hue=300),
+        pads=[(55, 500, 70, 1150), (445, 500, 70, 1150), (835, 500, 70, 1150)], hue=300,
+        deco="bunting"),
     "crown": _arena("Ice Peak", "\U0001f3d4\ufe0f", [
         (60, 500, 840, 40), (190, 400, 580, 22), (300, 300, 360, 22), (400, 200, 160, 22),
         (0, 330, 150, 22), (810, 330, 150, 22), (60, 190, 140, 22), (760, 190, 140, 22)],
-        physics={"accel": 0.4, "fric": 0.14}, hazard="water", hue=170),
+        physics={"accel": 0.4, "fric": 0.14}, hazard="water", hue=170, deco="snow"),
     "rain": _arena("Shelter Field", "\u26fa", [
         FLOOR, (90, 380, 190, 22), (385, 360, 190, 22), (680, 380, 190, 22),
-        (220, 240, 150, 22), (590, 240, 150, 22)], hue=25),
+        (220, 240, 150, 22), (590, 240, 150, 22)], hue=25, deco="clouds"),
     "color": _arena("Perfect Match", "\U0001f0cf", _tiles((5, 4, 3), 156, 30, (440, 320, 200)),
-                    hazard="void", hue=255),
+                    hazard="void", hue=255, deco="spotlights"),
     "blocks": _arena("Conveyor Factory", "\U0001f3ed", [
         (0, 500, 480, 40), (480, 500, 480, 40), (120, 390, 180, 22), (660, 390, 180, 22),
         (380, 300, 200, 22), (60, 220, 160, 22), (740, 220, 160, 22), (400, 150, 160, 22)],
-        belts=[[0, 120], [1, -120]], hue=40),
+        belts=[[0, 120], [1, -120]], hue=40, deco="gears"),
     "star": _arena("Moon Base", "\U0001f319", [
         (0, 500, 330, 40), (630, 500, 330, 40), (380, 420, 200, 22), (130, 340, 160, 22),
         (670, 340, 160, 22), (390, 260, 180, 22), (40, 190, 150, 22), (770, 190, 150, 22),
         (400, 100, 160, 22)],
-        physics={"g": 0.45, "jump": 0.72}, hazard="void", hue=210),
+        physics={"g": 0.45, "jump": 0.72}, hazard="void", hue=210, deco="planet"),
     "rope": _arena("Jump Club", "\U0001f3df\ufe0f", [
         FLOOR, (100, 400, 160, 22), (700, 400, 160, 22), (400, 310, 160, 22),
         (180, 220, 140, 22), (640, 220, 140, 22)],
-        bands=[(440, 500), (340, 400), (250, 310), (160, 220)], hue=120),
+        bands=[(440, 500), (340, 400), (250, 310), (160, 220)], hue=120, deco="disco"),
     "bumper": _arena("Sumo Ring", "\U0001f3af", [
         (180, 430, 600, 40), (40, 330, 110, 22), (810, 330, 110, 22), (400, 300, 160, 22)],
         spawns=[(240, 404), (720, 404), (360, 404), (600, 404), (480, 404), (95, 304),
                 (865, 304), (480, 274)],
-        physics={"fric": 0.5}, hazard="lava", hue=335),
+        physics={"fric": 0.5}, hazard="lava", hue=335, deco="lanterns"),
     "crumble": _arena("Hex-A-Gone", "\u2b22", HEX,
                       spawns=[(k * 120 + 60, 150 - PH / 2 - 2) for k in range(8)],
-                      hazard="slime", hue=95),
+                      hazard="slime", hue=95, deco="hex"),
     "micro": _arena("Game Show", "\U0001f4fa", [
         FLOOR, (60, 380, 180, 22), (720, 380, 180, 22), (390, 300, 180, 22),
-        (150, 200, 160, 22), (650, 200, 160, 22)], hue=280),
+        (150, 200, 160, 22), (650, 200, 160, 22)], hue=280, deco="spotlights"),
     "snowball": _arena("Snow Forts", "\U0001f3f0", [
         FLOOR, (40, 380, 180, 22), (740, 380, 180, 22), (400, 330, 160, 22),
         (210, 240, 150, 22), (600, 240, 150, 22), (400, 140, 160, 22)],
-        physics={"fric": 0.6}, hue=190),
+        physics={"fric": 0.6}, hue=190, deco="snow"),
     "paint": _arena("Paint Studio", "\U0001f3a8", [
         FLOOR, (100, 400, 200, 22), (660, 400, 200, 22), (380, 320, 200, 22),
         (60, 260, 180, 22), (720, 260, 180, 22), (380, 180, 200, 22)],
-        pads=[(455, 500, 50, 1100)], hue=320),
+        pads=[(455, 500, 50, 1100)], hue=320, deco="splats"),
 }
 
 # The classic stage (still used before anyone has picked a game).

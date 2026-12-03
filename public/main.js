@@ -1415,7 +1415,15 @@ function drawPlatforms(t) {
   if (gone.size) {
     ctx.beginPath();
     ctx.rect(0, 0, W, H);
-    for (const i of gone) { const [x, y, w, h] = state.level.platforms[i]; ctx.rect(x - 8, y - 12, w + 16, h + 40); }
+    // merge neighbouring gone tiles first: overlapping holes would cancel out under evenodd
+    const runs = [...gone].map((i) => state.level.platforms[i]).sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+    const merged = [];
+    for (const [x, y, w, h] of runs) {
+      const last = merged[merged.length - 1];
+      if (last && last[1] === y && x - (last[0] + last[2]) < 20) last[2] = x + w - last[0];
+      else merged.push([x, y, w, h]);
+    }
+    for (const [x, y, w, h] of merged) ctx.rect(x - 8, y - 12, w + 16, h + 40);
     ctx.clip("evenodd");
   }
   drawPlatformArt(t);
@@ -2079,6 +2087,123 @@ function drawArenaBack(t) {
   }
 }
 
+// Backdrop decoration per arena (behind the platforms), so stages don't all look alike.
+function drawDeco(t) {
+  const d = state.level.deco;
+  if (!d) return;
+  const px = T.pixel, sn = (v) => (px ? Math.round(v / 3) * 3 : v);
+  ctx.save();
+  if (d === "snow") { // snowy peaks and snowfall
+    for (const [cx, h, w] of [[180, 230, 260], [470, 300, 320], [790, 250, 280]]) {
+      ctx.globalAlpha = 0.45; ctx.fillStyle = px ? "#1b3a5c" : "#8fb3d9";
+      ctx.beginPath(); ctx.moveTo(cx - w, 470); ctx.lineTo(cx, 470 - h); ctx.lineTo(cx + w, 470); ctx.fill();
+      ctx.globalAlpha = 0.8; ctx.fillStyle = "#ffffff";
+      ctx.beginPath(); ctx.moveTo(cx - w * 0.22, 470 - h * 0.78); ctx.lineTo(cx, 470 - h);
+      ctx.lineTo(cx + w * 0.22, 470 - h * 0.78); ctx.lineTo(cx + w * 0.08, 470 - h * 0.72); ctx.lineTo(cx - w * 0.06, 470 - h * 0.8); ctx.fill();
+    }
+    ctx.globalAlpha = 0.85; ctx.fillStyle = "#ffffff";
+    for (const f of snowflakes) {
+      const y = (f.y + t * f.v / 1000) % (H + 10), x = f.x + Math.sin(t / 900 + f.r * 7) * 12;
+      if (px) ctx.fillRect(sn(x), sn(y), 3, 3); else { ctx.beginPath(); ctx.arc(x, y, f.r * 0.8, 0, 7); ctx.fill(); }
+    }
+  } else if (d === "planet") { // a ringed planet hanging in space
+    const x = 170, y = 120;
+    ctx.globalAlpha = 0.9; ctx.fillStyle = px ? "#3d6bd6" : "#7fb0ff";
+    ctx.beginPath(); ctx.arc(x, y, 62, 0, 7); ctx.fill();
+    ctx.fillStyle = "rgba(255,255,255,.18)";
+    for (const [dx, dy, rr] of [[-20, -15, 14], [18, 12, 9], [-5, 30, 7], [28, -24, 6]]) { ctx.beginPath(); ctx.arc(x + dx, y + dy, rr, 0, 7); ctx.fill(); }
+    ctx.strokeStyle = px ? retro.NEON.yellow : "#ffd36b"; ctx.lineWidth = px ? 6 : 5; ctx.globalAlpha = 0.8;
+    ctx.beginPath(); ctx.ellipse(x, y, 110, 22, -0.3, 0, 7); ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    for (let i = 0; i < 40; i++) {
+      ctx.globalAlpha = 0.3 + 0.7 * Math.abs(Math.sin(t / 700 + i * 1.3));
+      ctx.fillRect(sn(rand(i * 9) * W), sn(rand(i * 4 + 2) * 300), 3, 3);
+    }
+  } else if (d === "spotlights") { // a game-show stage: two sweeping spotlights
+    for (const [x0, ph, col] of [[80, 0, "#fff3b0"], [W - 80, 2, "#ffd0f0"]]) {
+      const a = Math.PI / 2 + Math.sin(t / 1300 + ph) * 0.55;
+      const tx = x0 + Math.cos(a - Math.PI) * -600, ty = H - Math.sin(a) * 600;
+      ctx.globalAlpha = 0.14; ctx.fillStyle = col;
+      ctx.beginPath(); ctx.moveTo(x0, H); ctx.lineTo(tx - 90, ty); ctx.lineTo(tx + 90, ty); ctx.fill();
+    }
+    ctx.globalAlpha = 0.8;
+    say("★ ON AIR ★", W / 2, 96, 18, Math.floor(t / 500) % 2 ? "#ff6b5b" : "#ffc94a");
+  } else if (d === "gears") { // factory gears turning in the back
+    for (const [x, y, rr, dir] of [[120, 150, 70, 1], [230, 230, 45, -1.5], [820, 170, 90, -0.8], [700, 90, 40, 1.8]]) {
+      ctx.save(); ctx.translate(x, y); ctx.rotate((t / 2000) * dir);
+      ctx.globalAlpha = px ? 0.5 : 0.35; ctx.fillStyle = px ? "#4a2e10" : "#8a6a4a";
+      ctx.beginPath();
+      for (let k = 0; k < 24; k++) { const a = (k / 24) * Math.PI * 2, r2 = k % 2 ? rr : rr * 1.18; ctx.lineTo(Math.cos(a) * r2, Math.sin(a) * r2); }
+      ctx.closePath(); ctx.fill();
+      ctx.globalCompositeOperation = "destination-out"; ctx.globalAlpha = 0.35;
+      ctx.beginPath(); ctx.arc(0, 0, rr * 0.35, 0, 7); ctx.fill();
+      ctx.restore();
+    }
+  } else if (d === "bunting") { // party flags strung across the castle
+    for (const [y0, sag, n] of [[30, 40, 14], [80, 30, 11]]) {
+      ctx.globalAlpha = 0.9; ctx.strokeStyle = px ? "#ffffff" : "#2b2233"; ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let x = 0; x <= W; x += 20) ctx.lineTo(x, y0 + Math.sin((x / W) * Math.PI) * sag);
+      ctx.stroke();
+      for (let k = 0; k < n; k++) {
+        const x = (k + 0.5) * (W / n), y = y0 + Math.sin((x / W) * Math.PI) * sag;
+        ctx.fillStyle = T.confetti[k % T.confetti.length];
+        const sw = Math.sin(t / 400 + k) * 3;
+        ctx.beginPath(); ctx.moveTo(x - 14, y); ctx.lineTo(x + 14, y); ctx.lineTo(x + sw, y + 26); ctx.fill();
+      }
+    }
+  } else if (d === "disco") { // a disco ball throwing light around
+    const x = W / 2, y = 60;
+    ctx.strokeStyle = px ? "#ffffff" : "#2b2233"; ctx.globalAlpha = 0.6; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, y - 24); ctx.stroke();
+    ctx.globalAlpha = 1; ctx.fillStyle = "#c9c4d6"; ctx.beginPath(); ctx.arc(x, y, 24, 0, 7); ctx.fill();
+    for (let k = 0; k < 16; k++) {
+      ctx.fillStyle = (k + Math.floor(t / 150)) % 3 ? "#ffffff" : "#7d6bff";
+      ctx.fillRect(sn(x - 18 + (k % 4) * 9), sn(y - 18 + Math.floor(k / 4) * 9), 6, 6);
+    }
+    for (let k = 0; k < 18; k++) {
+      const a = t / 1500 + k * 2.4, rr = 120 + rand(k) * 380;
+      ctx.globalAlpha = 0.35; ctx.fillStyle = T.confetti[k % T.confetti.length];
+      ctx.fillRect(sn(x + Math.cos(a) * rr), sn(y + 60 + Math.abs(Math.sin(a * 1.3)) * 380), 6, 6);
+    }
+  } else if (d === "lanterns") { // paper lanterns over the sumo ring
+    for (let k = 0; k < 5; k++) {
+      const x = 120 + k * 180, len = 40 + (k % 2) * 30, sw = Math.sin(t / 900 + k) * 0.08;
+      ctx.save(); ctx.translate(x, 0); ctx.rotate(sw);
+      ctx.globalAlpha = 0.9; ctx.strokeStyle = px ? "#ffffff" : "#2b2233"; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, len); ctx.stroke();
+      ctx.fillStyle = "#ff3b3b"; ctx.beginPath(); ctx.ellipse(0, len + 22, 18, 24, 0, 0, 7); ctx.fill();
+      ctx.globalAlpha = 0.3 + 0.2 * Math.sin(t / 300 + k); ctx.fillStyle = "#ffd36b";
+      ctx.beginPath(); ctx.ellipse(0, len + 22, 10, 16, 0, 0, 7); ctx.fill();
+      ctx.restore();
+    }
+  } else if (d === "hex") { // a faint honeycomb behind the tiles
+    ctx.globalAlpha = 0.12; ctx.strokeStyle = px ? retro.NEON.lime : "#2b2233"; ctx.lineWidth = 2;
+    for (let row = 0; row < 12; row++) for (let col = 0; col < 18; col++) {
+      const x = col * 60 + (row % 2) * 30, y = row * 52;
+      ctx.beginPath();
+      for (let k = 0; k <= 6; k++) { const a = (k / 6) * Math.PI * 2 + Math.PI / 6; ctx.lineTo(x + Math.cos(a) * 30, y + Math.sin(a) * 30); }
+      ctx.stroke();
+    }
+  } else if (d === "splats") { // paint splashed all over the studio wall
+    for (let k = 0; k < 9; k++) {
+      const x = rand(k * 3 + 1) * W, y = 40 + rand(k * 5 + 2) * 300, rr = 22 + rand(k) * 30;
+      ctx.globalAlpha = 0.35; ctx.fillStyle = COLORS_SPLAT[k % COLORS_SPLAT.length];
+      ctx.beginPath(); ctx.arc(x, y, rr, 0, 7); ctx.fill();
+      for (let j = 0; j < 6; j++) { const a = j + k; ctx.beginPath(); ctx.arc(x + Math.cos(a) * rr * 1.4, y + Math.sin(a) * rr * 1.4, rr * 0.22, 0, 7); ctx.fill(); }
+      ctx.fillRect(x - 3, y, 6, rr + 30 * rand(k + 9));
+    }
+  } else if (d === "clouds") { // dark storm clouds the pencils pour from
+    ctx.globalAlpha = px ? 0.55 : 0.4; ctx.fillStyle = px ? "#1a0f2e" : "#5d5470";
+    for (let k = 0; k < 6; k++) {
+      const x = ((k * 190 + t / 60) % (W + 200)) - 100;
+      ctx.beginPath(); ctx.arc(x, 18, 40, 0, 7); ctx.arc(x + 45, 10, 50, 0, 7); ctx.arc(x + 95, 20, 36, 0, 7); ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+const COLORS_SPLAT = ["#ff6b5b", "#3fb8af", "#ffc94a", "#7d6bff", "#ff8fc7", "#5fcf6b"];
+
 function drawArenaFront(t) {
   const L = state.level, now = performance.now();
   for (const pad of L.pads || []) { // a spring: base, coil, bouncy top
@@ -2458,6 +2583,7 @@ function loop(t) {
   } else state.shake = 0;
   drawBackground(t);
   drawArenaBack(t);
+  drawDeco(t);
   drawWave(t);
   drawHill(t);
   drawPlatforms(t);
