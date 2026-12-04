@@ -14,7 +14,7 @@ async def test_serves_index_and_assets(client):
     resp = await client.get("/")
     assert resp.status == 200
     assert "Papercut Party" in await resp.text()
-    for path in ("/main.js", "/style.css"):
+    for path in ("/main.js", "/retro.js", "/toon.js", "/style.css"):
         assert (await client.get(path)).status == 200
     assert (await client.get("/healthz")).status == 200
 

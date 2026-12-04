@@ -104,7 +104,23 @@ card and everyone in the room sees it. Themes are defined in `THEMES` in `public
 (palette, what hangs from the sky, what falls in Pencil Rain, ambient weather), and the
 menu of names lives in `THEMES` in `game.py`. A new room starts in the theme its creator
 last picked, or the default.
-- 🕹️ **Pixel Riot** (default): 16-bit neon night, drawn on a 3px grid by `public/retro.js`.
+- 🌈 **Wiggle World** (default): a 32-bit cartoon, drawn by `public/toon.js`. The whole
+  world is rendered at half resolution (480×270) and blown up with hard pixel edges, so
+  everything gets chunky 2px pixels with smooth shading and thick ink outlines, while
+  text stays sharp. A grinning sun with spinning rays (a sleepy moon in a nightcap on
+  night stages), drifting clouds with faces, rolling outlined hills with lollipop trees
+  and flowers (parallax in the scrolling arenas), and **every arena gets its own
+  palette**: sunny meadow, candy pink, ice, stormy peach, a purple game-show night,
+  factory amber, deep space, disco, sunset, slime green and volcano orange. Platforms are
+  bubbly grass, frosting, snow or steel caps with drips over dirt, cookie, ice or moon
+  rock. Players are glossy jelly-bean buddies with floating white gloves, sneakers,
+  squash and stretch, dust puffs and speed lines; the webcam face sits in a glossy
+  helmet, topped with a propeller cap, bunny or cat ears, a sprout, a party hat or a bow
+  (picked per player). No camera gives you googly eyes and a grin; bots get robot
+  visors. Coins spin (the rainbow coin is worth 3), Pencil Rain drops **pianos**, the
+  bomb glares when it sizzles, explosions go KA-BOOM, and captions are chunky outlined
+  comic text that springs in.
+- 🕹️ **Pixel Riot**: 16-bit neon night, drawn on a 3px grid by `public/retro.js`.
   A dithered synthwave sky with a sliced sun, a city skyline with flickering windows and a
   "NO MERCY" billboard, a scrolling neon floor grid, a fire pit with rising embers, skulls
   swinging on chains, steel girders with neon edges, hazard stripes and spikes. Players are

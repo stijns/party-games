@@ -186,6 +186,9 @@ PIT_MODES = ("bumper", "crumble", "color")
 # Art themes. The host picks one for the room; every client draws the level in it.
 # The drawing itself lives in public/main.js (THEMES); this is just the menu.
 THEMES = {
+    "toon": {"name": "Wiggle World", "icon": "\U0001f308",
+             "blurb": "32-bit cartoon: a grinning sun, clouds with faces, bubbly platforms, "
+                      "googly eyes, white gloves and falling pianos."},
     "retro": {"name": "Pixel Riot", "icon": "\U0001f579\ufe0f",
               "blurb": "16-bit neon night: a burning skyline, skulls on chains, spiked "
                        "girders, falling daggers and CRT glitches."},
@@ -194,7 +197,7 @@ THEMES = {
     "winter": {"name": "Gingerbread Night", "icon": "\u2744\ufe0f",
                "blurb": "Snowfall, a paper moon and iced gingerbread platforms."},
 }
-DEFAULT_THEME = "retro"
+DEFAULT_THEME = "toon"
 
 COLORS = ["#ff6b5b", "#3fb8af", "#ffc94a", "#7d6bff",
           "#ff8fc7", "#5fcf6b", "#ff9f40", "#4aa3ff"]

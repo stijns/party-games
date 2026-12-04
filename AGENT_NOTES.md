@@ -19,7 +19,7 @@
   (name/icon) because the lobby page shows it before any WebSocket `welcome`. Lobby tabs
   live in `#board-tabs`; `state.board` is always the overall board (results card uses it).
 - Client is plain ES modules, no build step: `public/main.js` (lobby, physics, renderer,
-  WebRTC) imports `public/retro.js` (the 16-bit theme's drawing code).
+  WebRTC) imports `public/retro.js` (16-bit theme) and `public/toon.js` (32-bit cartoon theme).
 - Deployed under a path prefix (`/shared/apps/party-games/`): every URL in the client must be
   relative (WebSocket is `new URL("ws", location.href)`). Page needs the trailing slash.
 
@@ -94,28 +94,39 @@
 
 ## Art themes
 - Menu (names/icons/blurbs + `DEFAULT_THEME`) lives in `game.py THEMES`; the drawing lives in
-  `THEMES` in `main.js`. Adding a theme = entry in both + optional `body[data-theme=…]` CSS.
+  `THEMES` in `main.js`. Adding a theme = entry in both + optional `body[data-theme=…]` CSS
+  (`test_every_theme_in_the_menu_has_client_art` checks the keys match).
 - Theme fields used by game text: `dropWord`, `dropIcon`, `outText`, `goldName`, `goldWord`,
-  `bonkText`, `stealText`, `confetti`, `weather`, `panels` (Color Panic [name, colour] ×4),
-  and `block` (paper themes only; winter's is a gift box). Keep every theme filling them.
-- `retro` (Pixel Riot) is the default since run 26. It has `pixel: true`; every draw function
-  in main.js has an early `if (T.pixel)` branch into retro.js. Paper/winter code paths are
-  untouched by it.
-- retro.js conventions: everything snaps to a 3px grid (`P`), sprites are row strings cached
-  as 1px canvases and blitted with smoothing off, text goes through `ptext()` (5×7 bitmap
-  font, emoji fall back to the system font; results cached per string/size/colour).
-  Static scene (sky, skyline, platforms) is cached per `level.platforms` reference.
-- Paper themes write in dark ink `#2b2233`; in retro `inkToWhite()` swaps that for white.
-- Webcam faces in retro: sampled to 18×18 and posterized via getImageData (~15 fps). If the
-  video is tainted the readback throws and it falls back to un-posterized pixels.
-- Theme preference: stored in localStorage `pp-art` only when the host clicks a theme
-  button (the old `pp-theme` key auto-saved whatever was shown, so it's deliberately ignored
-  — otherwise returning players would never see the new default).
+  `bonkText`, `stealText`, `confetti`, `weather`, `panels` (Perfect Match [name, colour] ×4),
+  `rope`/`ropeWord`, `plat.tops` (debris colours), `block`. Keep every theme filling them.
+- **`toon` = Wiggle World (default since run 36**, owner asked for a "cartoonish 32 bit" default).
+  Drawn by `public/toon.js`; draw functions in main.js have `if (T.toon)` branches next to
+  the `if (T.pixel)` (retro) ones. Key trick: `loop()` swaps the global `ctx` (now `let`; the
+  real one is `mainCtx`) for a 480×270 canvas scaled 0.5 (`toon.beginFrame`), and
+  `toon.endFrame` blows it up nearest-neighbour → everything (even paper-path code) gets
+  2px pixels. Text would be unreadable at half res, so it goes through
+  `toon.crisp(ctx, fn)`: queued with the current transform + alpha and replayed sharp on
+  `mainCtx` after the blow-up (so all text ends up on top). Fading text uses `toon.stamp()`
+  (pre-rendered canvas) because outline+fill drawn with alpha look murky. Line widths in
+  toon art should be ≥ 4 to survive the halving.
+- Toon has no hue wash (`drawArenaBack` skips it) and no tower darkening: instead each arena
+  gets a palette from `MOODS` picked by `level.deco` (`DECO_MOOD`), cached on the level as
+  `_toonMood`. Sky/hills/platform art are cached canvases; hills are 960-wide tileable strips
+  with parallax on `state.cam`. `paperBlob` → `toon.blob` (ink outline + cel rim) so
+  generic shapes (snowballs, mallets, boulders) match. Pits/lava = `toon.drawLiquid`.
+- Toon players: accessory per player = hash of id (`ACCESSORIES`), dust `puff`s are module
+  state drawn by `toon.drawPuffs` (called in loop before players). Pencil Rain drops pianos.
+- `retro` (Pixel Riot, 16-bit, default runs 26-35): `pixel: true`, retro.js, 3px grid, `ptext()`
+  bitmap font, webcam faces posterized 18×18, `postFX` scanlines/glitches. Paper themes write
+  in ink `#2b2233`; `inkToWhite()` swaps it for white in retro and toon captions.
+- Theme preference: localStorage `pp-art`, only saved when the host clicks a theme button
+  (so people who never picked one get the new default; the old `pp-theme` key is ignored).
 
 ## Testing
-- `python -m pytest` (86 tests; scrolling arenas in tests/test_scrolling.py). Bot-only sim of every mode (4 bots, a few seeds) is a quick
+- `python -m pytest` (87 tests; scrolling arenas in tests/test_scrolling.py). Bot-only sim of every mode (4 bots, a few seeds) is a quick
   balance/crash check: see the loop in `test_bots_play_every_mode_without_crashing`. A venv with playwright + chromium exists at `/data/tmp/venv`
-  (outside the repo; may not survive). Fake webcam: chromium args
+  (outside the repo; may not survive; Pillow added in run 36 for crops). No `node` here: syntax
+  errors only show in the browser (pageerror). Fake webcam: chromium args
   `--use-fake-ui-for-media-stream --use-fake-device-for-media-stream`.
 - Port 8765 is taken on this machine by something else; use a random high port.
 - `ps`/`pkill` aren't installed; find the server pid via `/proc/*/cmdline` (exclude your own
@@ -126,4 +137,5 @@
   carrying in step() and Bot.physics), doors (needs solid walls: physics is one-way floors only).
 - A "🎲 random game" pick (Mario Party roulette); team 2v2 games; a board-game layer.
 - Scoreboard: results card could show the current game's board; weekly/monthly boards.
-- Theme-specific sound sets; retro sprites for pads/belts/snowballs (now simple rects).
+- Theme-specific sound sets; retro/toon art for pads, belts, signboards, flags and the course
+  map (they use the generic INK paths). Toon: per-mood landmarks (castle, chimneys, volcano).

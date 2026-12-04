@@ -3,6 +3,7 @@
 // ARENAS in game.py) and bots.
 
 import * as retro from "./retro.js";
+import * as toon from "./toon.js";
 
 const $ = (id) => document.getElementById(id);
 const W = 960, H = 540;
@@ -1336,13 +1337,31 @@ function step(dt) {
 
 // ---------------------------------------------------------------- render
 const canvas = $("canvas");
-const ctx = canvas.getContext("2d");
+const mainCtx = canvas.getContext("2d");
+// Wiggle World (toon) draws each frame into a half-resolution canvas: `ctx` points there
+// while a frame is being drawn (see loop()), and at the real canvas otherwise.
+let ctx = mainCtx;
 
 // ---------------------------------------------------------------- art themes
 // Everything theme-specific lives here: palettes plus a few shape choices
 // (what hangs from the sky, what falls in Pencil Rain, ambient weather).
 // The host picks the room's theme; the list of names comes from game.py THEMES.
 const THEMES = {
+  // 32-bit cartoon "Wiggle World" (the default): drawn by toon.js at half resolution.
+  toon: {
+    toon: true,
+    sky: ["#36acff", "#c6f1ff"],
+    plat: { big: "#c9773a", small: "#e8a35a", tops: [toon.POP.lime, toon.POP.pink, toon.POP.sky] },
+    coin: { fill: "#ffd23a", ring: "#e08a00", gold: "#ffe14a", goldRing: "#ff8a1f", holes: toon.K },
+    drop: "piano", dropWord: "piano", dropIcon: "🎹", outText: "🎹 Flattened!",
+    goldName: "rainbow coin", goldWord: "rainbow", bonkText: "BOING!", stealText: "SWIPED!",
+    confetti: [toon.POP.red, toon.POP.yellow, toon.POP.sky, toon.POP.lime, toon.POP.pink, toon.POP.grape],
+    weather: "bubbles",
+    panels: [["RED", "#ff4d5e"], ["BLUE", "#3f8cff"], ["GREEN", "#6fdc3c"], ["YELLOW", "#ffd23a"]],
+    block: { fill: "#9a5cff", edge: "#4a1fa8", mark: "#ffe14a" },
+    rope: ["#ff4d5e", "#ffffff"], ropeWord: "skipping rope",
+    canvasBg: "#36acff",
+  },
   paper: {
     sky: ["#9fdcd4", "#f6e6c4"],
     orb: { kind: "sun", color: "#ffb54a", x: 780, y: 110 },
@@ -1391,7 +1410,7 @@ const THEMES = {
     canvasBg: "#06021a",
   },
 };
-const DEFAULT_THEME = "retro";
+const DEFAULT_THEME = "toon";
 let T = THEMES[DEFAULT_THEME];
 let themeKey = null;
 function setTheme(key) {
@@ -1433,6 +1452,7 @@ let bgCache = null;
 const SOLID_FLOOR = [[0, 500, W, 40]]; // scrolling arenas: no fire pit in the (fixed) backdrop
 function drawBackground(t) {
   if (T.pixel) { retro.drawBackground(ctx, t, W, H, scrolling() ? SOLID_FLOOR : state.level.platforms); return; }
+  if (T.toon) { toon.drawBackground(ctx, t, W, H, state.level, state.cam); return; }
   if (!bgCache) {
     bgCache = document.createElement("canvas");
     bgCache.width = W; bgCache.height = H;
@@ -1526,6 +1546,7 @@ const snowflakes = Array.from({ length: 70 }, (_, i) => ({
 }));
 function drawWeather(t, dt) {
   if (T.weather === "embers") { retro.drawEmbers(ctx, t, dt, W, H); return; }
+  if (T.weather === "bubbles") { toon.drawBubbles(ctx, t, dt, W, H); return; }
   if (T.weather !== "snow") return;
   ctx.save();
   ctx.fillStyle = "rgba(255,255,255,.85)";
@@ -1540,6 +1561,7 @@ function drawWeather(t, dt) {
 
 // Fill a shape like a paper cut-out: dark offset shadow, white border, coloured face.
 function paperBlob(path, fill, outline = 3) {
+  if (T.toon) { toon.blob(ctx, path, fill, outline); return; }
   ctx.save();
   ctx.translate(3, 4); path(); ctx.fillStyle = "rgba(43,34,51,.28)"; ctx.fill();
   ctx.restore();
@@ -1657,6 +1679,7 @@ function drawRope(t, dt) {
 
 function drawPlatformArt(t) {
   if (T.pixel) { retro.drawPlatforms(ctx, t, W, H, state.level.platforms); return; }
+  if (T.toon) { toon.drawPlatforms(ctx, t, W, H, state.level); return; }
   state.level.platforms.forEach(([x, y, w, h], i) => {
     if (!onScreen(x, x + w, y - 20, y + h + 20)) return; // scrolling arenas: only what's in view
     const big = h > 30;
@@ -1699,6 +1722,7 @@ function drawCoins(t) {
     const pop = Math.min(1, (t - (c.born || 0)) / 250);
     const bob = Math.sin(t / 300 + c.x) * 4;
     if (T.pixel) { retro.drawCoin(ctx, c.x, c.y + bob, t, c.gold, pop); continue; }
+    if (T.toon) { toon.drawCoin(ctx, c.x, c.y + bob, t, c.gold, pop); continue; }
     const spin = Math.cos(t / 400 + c.y);
     ctx.save();
     ctx.translate(c.x, c.y + bob);
@@ -1737,6 +1761,7 @@ function drawPlayer(p, t, isMe) {
   const ghost = playing && p.out;
   const blinking = playing && p.hitAt && performance.now() - p.hitAt < 1500 && Math.floor(t / 90) % 2;
   if (T.pixel) { drawPixelPlayer(p, t, isMe, { ghost, blinking, playing }); return; }
+  if (T.toon) { drawToonPlayer(p, t, isMe, { ghost, blinking, playing }); return; }
 
   ctx.save();
   if (ghost) ctx.globalAlpha = 0.35;
@@ -1868,9 +1893,29 @@ function drawPixelPlayer(p, t, isMe, { ghost, blinking, playing }) {
   if (playing && state.room.bomb === p.id) drawBomb(p.x + p.f * 24, p.y - 6, t, state.room.sizzling);
 }
 
+// Wiggle World: the cartoon buddy, its pill name tag and emote.
+function drawToonPlayer(p, t, isMe, { ghost, blinking, playing }) {
+  ctx.save();
+  if (ghost) ctx.globalAlpha = 0.4;
+  else if (blinking) ctx.globalAlpha = 0.45;
+  toon.drawPlayer(ctx, p, t, {
+    face: p.video, mirror: isMe, bot: p.bot, squash: p.squash, ghost,
+    king: playing && state.room.mode === "crown" && state.room.king === p.id,
+  });
+  p.squash = Math.max(0, (p.squash || 0) - 0.06);
+  toon.drawTag(ctx, (isMe ? "you" : p.name) + (ghost ? " 👻" : ""), p.x, p.y - 100, p.color, isMe);
+  if (p.emote && performance.now() < p.emote.until) {
+    const k = 1 - (p.emote.until - performance.now()) / 1800, e = p.emote.e;
+    toon.crisp(ctx, (g) => { g.font = "30px sans-serif"; g.textAlign = "center"; g.fillText(e, p.x + 34, p.y - 94 - k * 20); });
+  }
+  ctx.restore();
+  if (playing && state.room.bomb === p.id) drawBomb(p.x + p.f * 26, p.y - 4, t, state.room.sizzling);
+}
+
 // Hot Potato: a cut-paper bomb with a sputtering fuse.
 function drawBomb(x, y, t, hot) {
   if (T.pixel) { retro.drawBomb(ctx, x, y, t, hot); return; }
+  if (T.toon) { toon.drawBomb(ctx, x, y, t, hot); return; }
   const wob = Math.sin(t / (hot ? 25 : 70)) * (hot ? 0.3 : 0.12);
   ctx.save();
   ctx.translate(x, y); ctx.rotate(wob);
@@ -1903,6 +1948,7 @@ function drawBooms(t) {
   for (const b of state.booms) {
     const k = (t - b.born) / 700;
     if (T.pixel) { retro.drawBoom(ctx, b, t); continue; }
+    if (T.toon) { toon.drawBoom(ctx, b, t); continue; }
     ctx.save();
     ctx.globalAlpha = 1 - k;
     ctx.translate(b.x, b.y - 20);
@@ -1959,6 +2005,7 @@ function drawHill(t) {
 
 function drawCrownShape() {
   if (T.pixel) { retro.drawCrown(ctx, 4); return; }
+  if (T.toon) { toon.drawCrown(ctx, performance.now()); return; }
   paperBlob(() => {
     ctx.beginPath();
     ctx.moveTo(-20, 10); ctx.lineTo(-22, -10); ctx.lineTo(-10, 0); ctx.lineTo(0, -16);
@@ -1994,6 +2041,14 @@ function say(text, x, y, px, color) {
     retro.ptext(ctx, text, Math.max(camX + half + 4, Math.min(camX + W - half - 4, x)), y, { s, color: inkToWhite(color) });
     return;
   }
+  if (T.toon) {
+    const x0 = camX;
+    toon.crisp(ctx, (g) => {
+      const half = toon.textWidth(g, text, px) / 2;
+      toon.text(g, text, Math.max(x0 + half + 4, Math.min(x0 + W - half - 4, x)), y, { px, color: inkToWhite(color) });
+    });
+    return;
+  }
   ctx.save();
   ctx.font = `bold ${px}px Trebuchet MS, sans-serif`; ctx.textAlign = "center"; ctx.fillStyle = color;
   ctx.fillText(text, x, y);
@@ -2008,6 +2063,20 @@ function drawPops(t) {
       if (k > 0.75 && Math.floor(t / 60) % 2) continue; // blink out
       const s = k < 0.08 ? 1 : [...p.text].length > 12 ? 2 : 3;
       retro.ptext(ctx, p.text, p.x, Math.round((p.y - k * 50) / 3) * 3, { s, color: inkToWhite(p.color) });
+    }
+    return;
+  }
+  if (T.toon) { // comic pops: spring in with an overshoot, float up, fade
+    for (const p of state.pops) {
+      const k = (t - p.born) / 1100;
+      const s = k < 0.12 ? 0.3 + (k / 0.12) * 1.0 : k < 0.22 ? 1.3 - ((k - 0.12) / 0.1) * 0.3 : 1;
+      const px = Math.round(([...p.text].length > 12 ? 17 : 22) * s), x = p.x, y = p.y - k * 50;
+      const tilt = Math.sin(p.born) * 0.12, a = 1 - Math.max(0, (k - 0.7) / 0.3);
+      const st = toon.stamp(p.text, 22, inkToWhite(p.color)), sc = px / 22;
+      toon.crisp(ctx, (g) => {
+        g.globalAlpha *= a; g.translate(x, y); g.rotate(tilt); g.scale(sc, sc);
+        toon.drawStamp(g, st, 0, 0);
+      });
     }
     return;
   }
@@ -2041,6 +2110,12 @@ function drawBanner(t) {
     ctx.restore();
     return;
   }
+  if (T.toon) {
+    ctx.scale(pop, pop);
+    toon.drawBanner(ctx, b, t);
+    ctx.restore();
+    return;
+  }
   ctx.rotate(-0.035 + Math.sin(t / 300) * 0.01);
   ctx.scale(pop, pop);
   ctx.font = "bold 44px Trebuchet MS, sans-serif";
@@ -2067,6 +2142,11 @@ function drawDrops(dt) {
     if (T.pixel) {
       if (d.y < 60) retro.drawWarning(ctx, d.x, performance.now());
       retro.drawDagger(ctx, d.x, d.y, performance.now());
+      continue;
+    }
+    if (T.toon) {
+      if (d.y < 60) toon.drawWarning(ctx, d.x, performance.now());
+      toon.drawPiano(ctx, d.x, d.y, performance.now(), d.heavy);
       continue;
     }
     if (d.y < 60) { // warning marker at the top edge
@@ -2108,7 +2188,7 @@ function drawIcicle() {
 
 // ---------------------------------------------------------------- color panic
 const panelColor = (i) => { const [name, color] = T.panels[i] || ["?", "#ffffff"]; return { name, color }; };
-const INK = () => (T.pixel ? "#0b0614" : "#2b2233");
+const INK = () => (T.pixel ? "#0b0614" : T.toon ? toon.K : "#2b2233");
 
 // Every colour also gets a shape (● ▲ ■ ◆), so the game doesn't rely on colour alone.
 function panelShape(i, x, y, r, fill) {
@@ -2199,7 +2279,7 @@ function floorGaps() {
 
 function drawArenaBack() {
   const L = state.level;
-  if (L.hue) { // recolour the backdrop so every arena has its own mood
+  if (L.hue && !T.toon) { // (Wiggle World gives every arena its own palette instead) // recolour the backdrop so every arena has its own mood
     ctx.save();
     ctx.globalCompositeOperation = "hue";
     ctx.globalAlpha = 0.75;
@@ -2217,6 +2297,7 @@ function drawPits(t) {
   const snap = (v) => (T.pixel ? Math.round(v / 3) * 3 : v);
   for (const [a, b] of floorGaps()) {
     if (b < camX - 20 || a > camX + W + 20) continue;
+    if (T.toon) { toon.drawLiquid(ctx, a, b, H - 32, H + 10, t, hz); continue; }
     ctx.save();
     const g = ctx.createLinearGradient(0, H - 70, 0, H);
     g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, hz[2]);
@@ -2605,6 +2686,7 @@ function drawLava(t) {
   const y = lavaNow(), bottom = camY + H + 20;
   if (y > bottom) return;
   const [hot, glint, deep] = HAZARDS.lava;
+  if (T.toon) { toon.drawLiquid(ctx, 0, W, y, bottom, t, HAZARDS.lava); return; }
   ctx.save();
   const g = ctx.createLinearGradient(0, y - 160, 0, y);
   g.addColorStop(0, "rgba(255,90,31,0)"); g.addColorStop(1, "rgba(255,90,31,.45)");
@@ -2793,6 +2875,7 @@ function drawBlocks(t) {
     const hit = b.pending && t - b.pending < 220 ? Math.sin(((t - b.pending) / 220) * Math.PI) * 10 : 0;
     const y = b.y - hit;
     if (T.pixel) { retro.drawQBlock(ctx, b.x, y, t, b.lucky, pop); continue; }
+    if (T.toon) { toon.drawQBlock(ctx, b.x, y, t, b.lucky, pop); continue; }
     const s = 34 * pop;
     ctx.save();
     ctx.translate(b.x, y);
@@ -2828,6 +2911,7 @@ function drawBlocks(t) {
 // ---------------------------------------------------------------- star chase
 function starShape(x, y, r, t) {
   if (T.pixel) { retro.drawStar(ctx, x, y, t, Math.max(2, Math.round(r / 6))); return; }
+  if (T.toon) { toon.drawStar(ctx, x, y, t, r * 1.1); return; }
   ctx.save();
   ctx.translate(x, y); ctx.rotate(Math.sin(t / 300) * 0.15);
   paperBlob(() => {
@@ -2892,7 +2976,11 @@ function drawConfetti(dt) {
       continue;
     }
     ctx.save(); ctx.translate(c.x, c.y); ctx.rotate(c.r);
-    ctx.fillStyle = c.c; ctx.fillRect(-4, -2.5, 8, 5);
+    ctx.fillStyle = c.c;
+    const shape = T.toon ? Math.abs(Math.round(c.vr * 7)) % 3 : 0;
+    if (shape === 1) { ctx.beginPath(); ctx.arc(0, 0, 4, 0, 7); ctx.fill(); } // toon: dots and curly ribbons too
+    else if (shape === 2) { ctx.strokeStyle = c.c; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(-3, 0, 4, 0, Math.PI); ctx.arc(5, 0, 4, Math.PI, 0, true); ctx.stroke(); }
+    else ctx.fillRect(-4, -2.5, 8, 5);
     ctx.restore();
   }
 }
@@ -2982,6 +3070,11 @@ function drawHud(t) {
     ctx.font = "bold 90px Trebuchet MS, sans-serif"; ctx.textAlign = "center";
     ctx.globalAlpha = 0.35 + 0.25 * Math.sin(t / 120);
     if (T.pixel) retro.glitchText(ctx, String(Math.ceil(left)), W / 2, H / 2 + 50, 13, retro.NEON.red, 4);
+    else if (T.toon) { // a big number that thumps once a second
+      const n = Math.ceil(left), thump = 1 + Math.max(0, (left % 1) - 0.75) * 1.6;
+      const st = toon.stamp(String(n), 96, "#ff4d5e");
+      toon.crisp(ctx, (g) => { g.translate(W / 2, H / 2 + 20); g.scale(thump, thump); toon.drawStamp(g, st, 0, 30); });
+    }
     else { ctx.fillStyle = "#ff6b5b"; ctx.fillText(Math.ceil(left), W / 2, H / 2 + 30); }
     ctx.restore();
   }
@@ -3003,6 +3096,7 @@ function loop(t) {
   if (state.room.state !== "playing" && t > noticeTimer) {
     setStatus(state.room.state === "results" ? "Round over!" : `Lobby — next up: ${modeInfo().name}`);
   }
+  if (T.toon) ctx = toon.beginFrame(W, H);
   ctx.save();
   if (state.shake > 0.3) {
     ctx.translate((Math.random() - 0.5) * state.shake, (Math.random() - 0.5) * state.shake);
@@ -3010,7 +3104,7 @@ function loop(t) {
   } else state.shake = 0;
   updateCamera(dt);
   drawBackground(t);
-  if (state.cam.y < 0) { // the sky darkens as you climb out of the volcano
+  if (state.cam.y < 0 && !T.toon) { // the sky darkens as you climb out of the volcano
     ctx.fillStyle = `rgba(6,2,26,${Math.min(0.55, -state.cam.y / 4000)})`;
     ctx.fillRect(0, 0, W, H);
   }
@@ -3032,6 +3126,7 @@ function loop(t) {
   drawBlocks(t);
   drawCoins(t);
   drawLooseStar(t);
+  if (T.toon) toon.drawPuffs(ctx, dt);
   const sorted = [...state.players.values()].sort((a, b) => (a.id === state.me) - (b.id === state.me));
   for (const p of sorted) drawPlayer(p, t, p.id === state.me);
   drawStarHolder(t);
@@ -3053,6 +3148,7 @@ function loop(t) {
   drawMicro(t);
   drawBanner(t);
   if (T.pixel) retro.postFX(ctx, t, W, H);
+  if (ctx !== mainCtx) { toon.endFrame(mainCtx, W, H); ctx = mainCtx; }
   requestAnimationFrame(loop);
 }
 

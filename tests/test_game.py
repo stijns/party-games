@@ -114,7 +114,18 @@ def test_theme_defaults_and_validation():
     assert room.set_theme("winter") and room.snapshot()["theme"] == "winter"
 
 
-def test_pixel_riot_is_the_default_theme():
+def test_wiggle_world_is_the_default_theme():
     from game import DEFAULT_THEME, THEMES, Room
-    assert DEFAULT_THEME == "retro" and list(THEMES)[0] == "retro"
-    assert Room("ABCD").snapshot()["theme"] == "retro"
+    assert DEFAULT_THEME == "toon" and list(THEMES)[0] == "toon"
+    assert Room("ABCD").snapshot()["theme"] == "toon"
+    assert {"toon", "retro", "paper", "winter"} <= set(THEMES)
+
+
+def test_every_theme_in_the_menu_has_client_art():
+    from pathlib import Path
+    from game import DEFAULT_THEME, THEMES
+    js = (Path(__file__).parent.parent / "public" / "main.js").read_text()
+    block = js[js.index("const THEMES = {"):js.index("const DEFAULT_THEME")]
+    for key in THEMES:
+        assert f"\n  {key}: {{" in block, key
+    assert f'const DEFAULT_THEME = "{DEFAULT_THEME}";' in js
