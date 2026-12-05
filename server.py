@@ -12,7 +12,7 @@ from pathlib import Path
 
 from aiohttp import WSMsgType, web
 
-from game import ARENAS, LEVEL, MODES, THEMES, Room, clean_name, new_room_code
+from game import ARENAS, GROUPS, LEVEL, MODES, THEMES, TOUR_GAMES, Room, clean_name, new_room_code
 from scoreboard import Scoreboard, account_from_headers, clean_uid, player_key
 
 PUBLIC = Path(__file__).parent / "public"
@@ -64,7 +64,8 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
                 rooms = app[ROOMS]
                 if kind == "create":
                     code = new_room_code(set(rooms))
-                    rooms[code] = Room(code, on_round_end=app[SCOREBOARD].record)
+                    rooms[code] = Room(code, on_round_end=app[SCOREBOARD].record,
+                                       on_tour_end=app[SCOREBOARD].record_tour)
                     rooms[code].set_theme(str(msg.get("theme")))
                 else:
                     code = str(msg.get("room", "")).strip().upper()
@@ -83,7 +84,8 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
                 room, pid = rooms[code], player.id
                 app[SOCKETS].setdefault(code, {})[pid] = ws
                 await send(ws, {"t": "welcome", "you": pid, "key": key, "level": LEVEL,
-                                "arenas": ARENAS, "modes": MODES, "themes": THEMES, "room": room.snapshot()})
+                                "arenas": ARENAS, "modes": MODES, "groups": GROUPS, "tourGames": TOUR_GAMES,
+                                "themes": THEMES, "room": room.snapshot()})
                 await broadcast(app, code, {"t": "joined", "player": player.public(),
                                             "host": room.host}, exclude=pid)
                 continue
@@ -120,6 +122,16 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
                     await broadcast(app, room.code, {"t": "state", "room": room.snapshot()})
             elif kind == "mode":
                 if pid == room.host and room.set_mode(str(msg.get("mode"))):
+                    await broadcast(app, room.code, {"t": "state", "room": room.snapshot()})
+            elif kind == "random":  # 🎲 pick the next game at random (from a group, or all)
+                group = msg.get("group")
+                if pid == room.host and room.pick_random(str(group) if group else None):
+                    await broadcast(app, room.code, {"t": "state", "room": room.snapshot()})
+            elif kind == "tour":  # start a tournament: {"slots": [mode | "?" | "?group", ...]}
+                if pid == room.host and room.start_tour(msg.get("slots")):
+                    await broadcast(app, room.code, {"t": "state", "room": room.snapshot()})
+            elif kind == "tourend":
+                if pid == room.host and room.end_tour():
                     await broadcast(app, room.code, {"t": "state", "room": room.snapshot()})
             elif kind == "theme":
                 if pid == room.host and room.set_theme(str(msg.get("theme"))):

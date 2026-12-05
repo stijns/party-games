@@ -92,13 +92,22 @@ feels like you're playing in the same room.
     with **1–4** or tap a card. Right answers score 2, the first and second right answers
     +2 / +1 extra; jumping the gun in the quick draw scores nothing. Everyone's webcam face
     sits on a podium.
+- **Picking a game**: the host's picker groups the games by kind (💰 Grab & score, 💀 Survival,
+  ⚔️ Battle, 🏃 Race & climb, 🗺️ Top-down, 💡 Quick wits). **🎲 Random game** lets chance pick,
+  and the 🎲 next to a group picks one of that kind; everyone sees a roulette spin and land.
+- **🏆 Tournament**: four games in a row. The host fills the four slots by tapping games, a
+  group's 🎲 (a surprise of that kind) or leaves a slot empty (a surprise from anything;
+  surprises avoid games and kinds you've already had). Each game's 1st/2nd/3rd/4th… earn
+  10/7/5/4/3/2/1 tournament points, **the final counts double**, and the next game starts
+  by itself 15 s after the results (the host can go sooner, or end the tournament). Most
+  points wins the cup (ties: most games won); cups (🏅) go on the all-time scoreboard.
 - Land on heads to stun people and **knock them back** in every platform game. Knocked-out players watch as ghosts.
 - The lobby shows the picked game's arena behind the card, so you can walk around it before the round
   (in Obstacle Dash you can practise the whole course, hammers included).
 - **Party standings**: 1st/2nd/3rd place in a round earn 3/2/1 ⭐, and the stars add up
   over the session. The results card shows the round and the overall standings.
 - **All-time scoreboard**: every round in every room adds to a shared, permanent board
-  (⭐ party points, wins, podiums), shown on the front page and on the results card.
+  (⭐ party points, wins, podiums, 🏅 tournament cups), shown on the front page and on the results card.
   The front page also has a board per game (tabs with the game icons): wins in that game,
   then best score. It's
   stored in `$DATA_DIR/scoreboard.json` (default `./data/`, git-ignored), so it survives

@@ -72,10 +72,7 @@ class Scoreboard:
         self.rounds += 1
         now = int(time.time())
         for r in results:
-            e = self.players.setdefault(r["key"], {
-                "name": r["name"], "stars": 0, "wins": 0, "podiums": 0, "rounds": 0,
-                "modes": {}, "best": {}, "first": now})
-            e["name"] = r["name"]
+            e = self._entry(r["key"], r["name"], now)
             e["rounds"] += 1
             e["stars"] += r["party"]
             e["last"] = now
@@ -88,6 +85,29 @@ class Scoreboard:
             e["best"][mode] = max(e["best"].get(mode, 0), r["score"])
             played = e.setdefault("played", {})
             played[mode] = played.get(mode, 0) + 1
+        self.save()
+
+    def _entry(self, key: str, name: str, now: int) -> dict:
+        e = self.players.setdefault(key, {
+            "name": name, "stars": 0, "wins": 0, "podiums": 0, "rounds": 0,
+            "modes": {}, "best": {}, "first": now})
+        e["name"] = name
+        return e
+
+    def record_tour(self, results: list[dict]) -> None:
+        """A finished tournament: {key, name, points, champion} per human.
+
+        Everyone gets a tournament played, champions (ties share) a cup.
+        """
+        if not results:
+            return
+        now = int(time.time())
+        for r in results:
+            e = self._entry(r["key"], r["name"], now)
+            e["tours"] = e.get("tours", 0) + 1
+            if r.get("champion"):
+                e["cups"] = e.get("cups", 0) + 1
+            e["last"] = now
         self.save()
 
     def save(self) -> None:
@@ -111,6 +131,7 @@ class Scoreboard:
             fav = max(e["modes"].items(), key=lambda kv: kv[1])[0] if e["modes"] else None
             rows.append({"key": key, "name": e["name"], "stars": e["stars"], "wins": e["wins"],
                          "podiums": e["podiums"], "rounds": e["rounds"], "fav": fav,
+                         "cups": e.get("cups", 0), "tours": e.get("tours", 0),
                          # two different people with the same name get a short tag
                          "tag": key[:4] if names[e["name"].lower()] > 1 else None})
         return {"rounds": self.rounds, "players": len(self.players), "top": rows}

@@ -195,6 +195,30 @@ MODES = {
                       "the fastest score extra."},
 }
 
+# The game picker groups the games by how they play (each game is in exactly one
+# group). The 🎲 buttons pick at random from a group, or from everything.
+GROUPS = {
+    "points": {"name": "Grab & score", "icon": "\U0001f4b0",
+               "modes": ["buttons", "crown", "blocks", "star", "paint"]},
+    "survival": {"name": "Survival", "icon": "\U0001f480",
+                 "modes": ["potato", "rain", "color", "rope", "crumble"]},
+    "battle": {"name": "Battle", "icon": "\u2694\ufe0f", "modes": ["bumper", "snowball"]},
+    "race": {"name": "Race & climb", "icon": "\U0001f3c3", "modes": ["race", "tower"]},
+    "top": {"name": "Top-down", "icon": "\U0001f5fa\ufe0f", "modes": ["boom", "trails"]},
+    "brains": {"name": "Quick wits", "icon": "\U0001f4a1", "modes": ["micro", "quiz"]},
+}
+for _group, _info in GROUPS.items():
+    for _mode in _info["modes"]:
+        MODES[_mode]["group"] = _group
+
+# Tournament: TOUR_GAMES games in a row (picked or random), placings score
+# TOUR_POINTS and the final counts double. The next game starts by itself.
+TOUR_GAMES = 4
+TOUR_POINTS = (10, 7, 5, 4, 3, 2, 1, 1)
+TOUR_FIRST_DELAY = 8.0   # after "start tournament": the roulette, then get ready
+TOUR_BREAK = 15.0        # between games: time to read the results card
+ROULETTE_SECONDS = 2.6   # the client spins this long (the server only needs the pool)
+
 # The non-platform games: each keeps its own state in an object (Room.game) with
 # update/update_bots/on_msg/snapshot.
 GAMES = {"boom": maze.BoomMaze, "trails": trails.LightTrails, "quiz": quiz.BrainBlitz}
@@ -579,6 +603,11 @@ class Room:
     game: object | None = None
     # called with (mode, results) when a round ends; results are humans with a scoreboard key
     on_round_end: Callable[[str, list[dict]], None] | None = None
+    # Tournament (see start_tour) and the last random pick (the client spins a roulette)
+    tour: dict | None = None
+    roulette: dict | None = None
+    # called with the final standings of a tournament (humans with a scoreboard key)
+    on_tour_end: Callable[[list[dict]], None] | None = None
     _block_seq: int = 0
     round_started: float = 0.0
     started_with: int = 0
@@ -643,15 +672,150 @@ class Room:
             self.host = next((p.id for p in self.humans()), None)
 
     def set_mode(self, mode: str) -> bool:
-        if mode not in MODES or self.state == "playing":
+        """The host picks the next game (not during a round or a running tournament)."""
+        if mode not in MODES or self.state == "playing" or self.tour_running():
             return False
+        self.tour = None  # a finished tournament's standings go once you pick something else
+        self._switch_mode(mode)
+        return True
+
+    def pick_random(self, group: str | None = None) -> str | None:
+        """🎲: the host lets chance pick the next game, from one group or from all."""
+        if self.state == "playing" or self.tour_running():
+            return None
+        if group is not None and group not in GROUPS:
+            return None
+        pool = GROUPS[group]["modes"] if group else list(MODES)
+        mode = self.rng.choice([k for k in pool if k != self.mode] or pool)
+        self.tour = None
+        self._switch_mode(mode)
+        self._spin(mode, pool)
+        return mode
+
+    def _spin(self, mode: str, pool: list[str]) -> None:
+        """Tell clients to show the roulette landing on `mode` (seq: show each spin once)."""
+        seq = (self.roulette or {}).get("seq", 0) + 1
+        self.roulette = {"seq": seq, "mode": mode, "pool": list(pool)}
+
+    # -- tournament ---------------------------------------------------------
+    def tour_running(self) -> bool:
+        return self.tour is not None and not self.tour["done"]
+
+    def start_tour(self, slots: object, now: float | None = None) -> bool:
+        """Start a tournament of TOUR_GAMES games.
+
+        Each slot is a mode key (that game), "?" / None (any game, picked when it
+        comes up) or "?<group>" (a random game from that group).
+        """
+        now = time.monotonic() if now is None else now
+        if self.state == "playing" or self.tour_running():
+            return False
+        if slots is None:
+            slots = []
+        if not isinstance(slots, (list, tuple)):
+            return False
+        clean: list[str] = []
+        for s in list(slots)[:TOUR_GAMES]:
+            s = "?" if s is None else str(s)
+            if s in MODES or s == "?" or (s.startswith("?") and s[1:] in GROUPS):
+                clean.append(s)
+            else:
+                return False
+        clean += ["?"] * (TOUR_GAMES - len(clean))
+        self.tour = {"slots": clean, "games": [None] * TOUR_GAMES, "winners": [None] * TOUR_GAMES,
+                     "i": 0, "points": {}, "wins": {}, "done": False, "champions": [],
+                     "next_at": now + TOUR_FIRST_DELAY}
+        self._tour_pick(0)
+        return True
+
+    def end_tour(self) -> bool:
+        if self.tour is None:
+            return False
+        self.tour = None
+        return True
+
+    def _tour_pick(self, i: int) -> None:
+        """Settle which game the i-th slot is and switch to it."""
+        tour = self.tour
+        slot = tour["slots"][i]
+        used = [g for g in tour["games"] if g]
+        if slot in MODES:
+            mode = slot
+        else:
+            pool = GROUPS[slot[1:]]["modes"] if len(slot) > 1 else list(MODES)
+            used_groups = {MODES[g]["group"] for g in used}
+            # variety: a game we haven't had, ideally of a kind we haven't had either
+            fresh = [k for k in pool if k not in used]
+            mode = self.rng.choice([k for k in fresh if MODES[k]["group"] not in used_groups]
+                                   or fresh or pool)
+            self._spin(mode, pool)
+        tour["games"][i] = mode
+        self._switch_mode(mode)
+
+    def _tour_round_over(self, now: float) -> None:
+        """Score the game just played into the tournament and line up the next one."""
+        tour = self.tour
+        i = tour["i"]
+        final = i == TOUR_GAMES - 1
+        ranked = sorted(self.players.values(), key=lambda p: -p.score)
+        place = 0
+        for n, p in enumerate(ranked):
+            if n and p.score < ranked[n - 1].score:
+                place = n
+            gain = TOUR_POINTS[min(place, len(TOUR_POINTS) - 1)] if p.score > 0 else 0
+            tour["points"][p.id] = tour["points"].get(p.id, 0) + gain * (2 if final else 1)
+            if p.score > 0 and place == 0:
+                tour["wins"][p.id] = tour["wins"].get(p.id, 0) + 1
+        best = ranked[0].score if ranked else 0
+        tour["winners"][i] = [p.name for p in ranked if best > 0 and p.score == best]
+        tour["i"] = i + 1
+        if tour["i"] < TOUR_GAMES:
+            self._tour_pick(tour["i"])
+            tour["next_at"] = now + TOUR_BREAK
+            return
+        tour["done"], tour["next_at"] = True, None
+        standings = self.tour_standings()
+        top = standings[0] if standings else None
+        tour["champions"] = [s["id"] for s in standings
+                             if top and (s["points"], s["wins"]) == (top["points"], top["wins"])]
+        if self.on_tour_end is None or len(standings) < 2:
+            return
+        results = [{"key": self.players[s["id"]].key, "name": s["name"], "points": s["points"],
+                    "champion": s["id"] in tour["champions"]}
+                   for s in standings if self.players[s["id"]].key]
+        if results:
+            try:
+                self.on_tour_end(results)
+            except Exception:  # never let bookkeeping break the game
+                import logging
+                logging.getLogger("papercut").exception("recording the tournament failed")
+
+    def tour_standings(self) -> list[dict]:
+        """Everyone still here, best first: tournament points, then games won."""
+        if self.tour is None:
+            return []
+        pts, wins = self.tour["points"], self.tour["wins"]
+        rows = [{"id": p.id, "name": p.name, "points": pts.get(p.id, 0), "wins": wins.get(p.id, 0)}
+                for p in self.players.values()]
+        return sorted(rows, key=lambda r: (-r["points"], -r["wins"]))
+
+    def tour_snapshot(self, now: float) -> dict | None:
+        tour = self.tour
+        if tour is None:
+            return None
+        return {"slots": tour["slots"], "games": tour["games"], "winners": tour["winners"],
+                "i": tour["i"], "done": tour["done"], "champions": tour["champions"],
+                "final": tour["i"] == TOUR_GAMES - 1,
+                "nextIn": round(max(0.0, tour["next_at"] - now), 1) if tour["next_at"] else None,
+                "standings": self.tour_standings()}
+
+    def _switch_mode(self, mode: str) -> None:
         self.mode = mode
         spawns = self.level["spawns"]
         for i, (pid, body) in enumerate(self.bots.items()):  # bots move to the new arena
             body.set_level(self.level)
             body.place(*spawns[i % len(spawns)])
             self.players[pid].x, self.players[pid].y = body.x, body.y
-        return True
 
     def set_theme(self, theme: str) -> bool:
         """Change the art theme. Purely cosmetic, so it's allowed mid-round."""
@@ -666,6 +830,11 @@ class Room:
     # -- round flow -------------------------------------------------------
     def start_round(self, now: float | None = None) -> None:
         now = time.monotonic() if now is None else now
+        if self.tour is not None:
+            if self.tour["done"]:
+                self.tour = None   # "Play again" after a tournament: back to single games
+            else:
+                self.tour["next_at"] = None
         self.state = "playing"
         self.round_started = now
         self.round_ends = now + MODES[self.mode]["seconds"]
@@ -743,7 +912,7 @@ class Room:
         self.finishers = []
         self.game = None
 
-    def _end_round(self) -> None:
+    def _end_round(self, now: float | None = None) -> None:
         self.state = "results"
         self.coins.clear()
         self.golden.clear()
@@ -752,6 +921,10 @@ class Room:
         self.king, self.wave_gap = None, None
         self._reset_extras()
         self._award_party_points()
+        if self.tour_running():
+            if now is None:
+                now = self._last_update if self._last_update is not None else time.monotonic()
+            self._tour_round_over(now)
 
     def _award_party_points(self) -> None:
         """1st/2nd/3rd place in the round earn party points (ties share a place).
@@ -786,7 +959,7 @@ class Room:
         """Advance the round clock. Returns True when the round just ended."""
         now = time.monotonic() if now is None else now
         if self.state == "playing" and now >= self.round_ends:
-            self._end_round()
+            self._end_round(now)
             return True
         return False
 
@@ -2104,6 +2277,10 @@ class Room:
         self._update_bots(now, dt, events)
         if self.tick(now):
             events.append({"t": "state", "room": self.snapshot(now)})
+        elif (self.state != "playing" and self.tour_running() and self.tour["next_at"] is not None
+              and now >= self.tour["next_at"]):  # the tournament's next game starts by itself
+            self.start_round(now)
+            events.append({"t": "state", "room": self.snapshot(now)})
         return events
 
     def snapshot(self, now: float | None = None) -> dict:
@@ -2152,6 +2329,8 @@ class Room:
             "fakes": sorted(self.fakes),
             "finishers": list(self.finishers),
             "game": self.game.snapshot(t) if self.game is not None else None,
+            "tour": self.tour_snapshot(t),
+            "roulette": self.roulette,
         }
 
     def game_msg(self, pid: str, msg: dict, now: float | None = None) -> list[dict]:

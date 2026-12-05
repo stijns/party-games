@@ -201,7 +201,10 @@ function onMessage(m) {
       state.arenas = m.arenas || {};
       state.level = state.arenas[m.room.mode] || m.level;
       state.modes = m.modes || {};
+      state.groups = m.groups || {};
+      state.tourGames = m.tourGames || 4;
       state.themes = m.themes || {};
+      state.rouletteSeen = m.room.roulette?.seq || 0; // don't replay a spin from before you came
       enterRoom(m.room);
       for (const p of m.room.players) if (p.id !== state.me && !p.bot) startPeer(p.id, true);
       break;
@@ -688,6 +691,7 @@ function enterRoom(room) {
 
 function applyRoom(room) {
   const prev = state.room?.state;
+  if (room.state === "results" && prev === "playing") state.roundMode = state.room.mode; // a tournament moves on to the next game
   setTheme(room.theme || DEFAULT_THEME);
   // every game has its own arena: switch to it (also in the lobby, as a preview)
   const arena = state.arenas[room.mode];
@@ -724,6 +728,15 @@ function applyRoom(room) {
   state.drops.clear();
   for (const d of room.drops || []) state.drops.set(d.id, { x: d.x, y: d.y, speed: d.speed, heavy: !!d.heavy });
   const ended = room.state === "results" && prev === "playing";
+  const tourWasDone = !!state.tour?.done;
+  state.tour = room.tour || null;
+  state.tourNextAt = room.tour?.nextIn != null ? performance.now() + room.tour.nextIn * 1000 : null;
+  if (state.tour) state.tourSetup = null; // it started: the setup panel makes way for the progress
+  if (room.roulette && room.roulette.seq > (state.rouletteSeen || 0)) {
+    state.rouletteSeen = room.roulette.seq;
+    // after a tournament game, let people see the results before the next pick spins
+    spinRoulette(room.roulette, ended ? 3000 : 0);
+  }
   for (const p of room.players) {
     const known = state.players.get(p.id);
     if (known) {
@@ -735,12 +748,15 @@ function applyRoom(room) {
   if (room.state === "playing" && prev !== "playing") {
     state.cp = 0;
     respawn();
+    stopRoulette(); // the host skipped ahead: no spinning over the game
     state.wave = null;
     state.zap = null;
     state.verdict = null;
     state.splats = [];
     for (const p of state.players.values()) p.partyGain = 0;
-    announce(`${modeInfo().icon} ${modeInfo().name}`, `${state.level.icon || ""} ${state.level.name || ""} · GO!`, "#ffc94a", 1.8);
+    const tourLine = state.tour && !state.tour.done
+      ? (state.tour.final ? "🏆 FINAL · double points! · " : `🏆 Game ${state.tour.i + 1} of ${state.tourGames} · `) : "";
+    announce(`${modeInfo().icon} ${modeInfo().name}`, `${tourLine}${state.level.icon || ""} ${state.level.name || ""} · GO!`, "#ffc94a", 1.8);
     retro.glitch(250);
     sfx("go");
   }
@@ -748,7 +764,8 @@ function applyRoom(room) {
   renderStrip();
   renderOverlay();
   if (ended) {
-    for (let i = 0; i < 80; i++) burst(W / 2, H / 3, null, 1);
+    const champion = state.tour?.done && !tourWasDone;
+    for (let i = 0; i < (champion ? 220 : 80); i++) burst(W / 2, H / 3, null, 1);
     state.banner = null; // the results card says who won
     loadBoard().then(renderOverlay);
     sfx("win");
@@ -852,7 +869,10 @@ $("mic-btn").onclick = () => {
   state.stream?.getAudioTracks().forEach((t) => (t.enabled = state.micOn));
   $("mic-btn").textContent = state.micOn ? "Mic on" : "Mic off";
 };
-$("start-btn").onclick = () => send({ t: "start" });
+$("start-btn").onclick = () => {
+  if (state.tourSetup && !tourRunning()) send({ t: "tour", slots: state.tourSetup });
+  else send({ t: "start" });
+};
 const soundLabel = () => ($("sound-btn").textContent = audio.on ? "Sound on" : "Sound off");
 soundLabel();
 $("sound-btn").onclick = () => {
@@ -894,12 +914,15 @@ function renderStrip() {
   });
   const isHost = state.room.host === state.me;
   $("start-btn").classList.toggle("hidden", !isHost || state.room.state === "playing");
-  $("start-btn").textContent = state.room.state === "results" ? "Play again" : "Start round";
+  $("start-btn").textContent = tourRunning() ? "Next game now" : state.tourSetup ? "Start tournament"
+    : state.room.state === "results" ? "Play again" : "Start round";
 }
 
 function scoreLabel(p) {
   const mode = state.room.mode;
-  const party = p.party ? ` · ⭐${p.party}` : "";
+  // in a tournament the strip shows tournament points instead of the session's party stars
+  const tp = state.tour?.standings?.find((s) => s.id === p.id)?.points;
+  const party = state.tour ? ` · 🏆${tp || 0}` : p.party ? ` · ⭐${p.party}` : "";
   if (mode === "rain" && state.room.state === "playing") {
     return p.out ? `out · ${p.score}` : `${"❤️".repeat(Math.max(0, p.lives ?? 3))} · ${p.score}`;
   }
@@ -924,7 +947,8 @@ function scoreLabel(p) {
     return p.out ? `🔥 out · ${p.score}` : p.done != null ? `🏔️ ${ordinal(p.done + 1)} · ${p.score}` : `⬆️ ${p.score}`;
   }
   if (mode === "star" && state.room.state === "playing" && state.room.starHolder === p.id) return `⭐ ${p.score} ← has it`;
-  return `${modeInfo().icon} ${p.score}${party}`;
+  const shown = state.room.state === "results" && state.modes[state.roundMode] ? state.modes[state.roundMode] : modeInfo();
+  return `${shown.icon} ${p.score}${party}`;
 }
 
 const UNITS = { buttons: ["button", "buttons"], potato: ["blast survived", "blasts survived"],
@@ -935,34 +959,218 @@ const UNITS = { buttons: ["button", "buttons"], potato: ["blast survived", "blas
                 race: ["point", "points"], tower: ["point", "points"], boom: ["point", "points"],
                 trails: ["point", "points"], quiz: ["point", "points"] };
 
-// Host controls (game picker and bots) shown in the lobby and results cards.
+// ---------------------------------------------------------------- picker & tournament
+// Games are grouped by how they play (state.groups, from game.py GROUPS). 🎲 picks at
+// random (from a group or from all) and the server answers with a roulette to spin.
+// A tournament is state.tourGames games in a row; while the host sets one up,
+// state.tourSetup holds the slots: a mode key, "?" (any game) or "?group".
+const tourRunning = () => !!state.tour && !state.tour.done;
+const TOUR_KEY = "pp-tour";
+
+function slotInfo(slot) {
+  if (state.modes[slot]) return { icon: state.modes[slot].icon, name: state.modes[slot].name };
+  const g = slot && slot.length > 1 ? state.groups[slot.slice(1)] : null;
+  return g ? { icon: `🎲${g.icon}`, name: `Random ${g.name}` } : { icon: "🎲", name: "Any game" };
+}
+
+function openTourSetup() {
+  let slots = [];
+  try { slots = JSON.parse(localStorage.getItem(TOUR_KEY) || "[]"); } catch { /* fresh */ }
+  slots = Array.from({ length: state.tourGames }, (_, i) => {
+    const s = slots[i];
+    return typeof s === "string" && (state.modes[s] || s === "?" || state.groups[s.slice(1)]) ? s : "?";
+  });
+  state.tourSetup = slots;
+  state.tourCursor = Math.max(0, slots.indexOf("?"));
+}
+
+function setSlot(value) {
+  const slots = state.tourSetup;
+  let i = slots.indexOf("?");                        // first empty slot, else round and round
+  if (i < 0) i = state.tourCursor % slots.length;
+  slots[i] = value;
+  state.tourCursor = i + 1;
+  localStorage.setItem(TOUR_KEY, JSON.stringify(slots));
+  renderOverlay();
+  renderStrip();
+}
+
+// The tournament's games: done (with winners), now/next, and the ones still to come.
+function tourPanel(isHost) {
+  const t = state.tour;
+  const box = document.createElement("div");
+  box.className = "tour-panel";
+  const head = t.done ? "🏆 Tournament over" : `🏆 Tournament · game ${Math.min(t.i + 1, state.tourGames)} of ${state.tourGames}`;
+  box.innerHTML = `<h3></h3><ol class="slots"></ol><p class="tour-count"></p>`;
+  box.querySelector("h3").textContent = head;
+  t.slots.forEach((slot, i) => {
+    const li = document.createElement("li");
+    const now = !t.done && i === t.i;
+    const game = now && state.spinning ? null : t.games[i]; // no spoilers while the roulette spins
+    const info = slotInfo(game || slot);
+    li.className = "slot" + (i < t.i ? " done" : "") + (now ? " now" : "");
+    const winners = t.winners[i];
+    const sub = i < t.i ? (!winners?.length ? "nobody scored" : winners.length > 2 ? `${winners.length}-way tie`
+        : `🥇 ${winners.join(" & ")}`)
+      : i === state.tourGames - 1 ? "final · ×2" : now ? (state.room.state === "playing" ? "playing" : "next up") : "";
+    li.innerHTML = `<span class="n">${i + 1}</span><span class="icon"></span><span class="label"></span><small></small>`;
+    li.querySelector(".icon").textContent = info.icon;
+    li.querySelector(".label").textContent = info.name;
+    li.querySelector("small").textContent = sub;
+    box.querySelector(".slots").append(li);
+  });
+  box.querySelector(".tour-count").textContent = tourCountdown() || "";
+  if (isHost && !t.done) {
+    const end = document.createElement("button");
+    end.type = "button";
+    end.className = "btn small ghost";
+    end.textContent = "End tournament";
+    end.onclick = () => { if (confirm("End the tournament? The standings are dropped.")) send({ t: "tourend" }); };
+    box.append(end);
+  }
+  return box;
+}
+
+function tourCountdown() {
+  if (!tourRunning() || state.room.state === "playing") return "";
+  const next = state.spinning ? { icon: "🎲", name: "…" } : state.modes[state.room.mode];
+  const secs = state.tourNextAt ? Math.max(0, Math.ceil((state.tourNextAt - performance.now()) / 1000)) : 0;
+  const what = `${state.tour.final ? "The final" : `Game ${state.tour.i + 1}`}: ${next?.icon || ""} ${next?.name || ""}`;
+  return secs > 0 ? `${what} starts in ${secs} s` : `${what}, here we go!`;
+}
+
+// Host controls (game picker, tournament setup and bots) shown in the lobby and results cards.
 function hostControls(isHost) {
   const box = document.createElement("div");
   box.className = "setup";
-  const modes = Object.entries(state.modes);
   const bots = [...state.players.values()].filter((p) => p.bot).length;
   const full = state.players.size >= 8;
+  if (tourRunning() || state.tour?.done) box.append(tourPanel(isHost));
+  if (isHost && !tourRunning()) {
+    const setup = state.tourSetup;
+    const picker = document.createElement("div");
+    picker.className = "picker";
+    picker.innerHTML = `<div class="kinds" role="radiogroup" aria-label="Play">
+        <button type="button" class="kind" data-kind="single" role="radio">🎮 One game</button>
+        <button type="button" class="kind" data-kind="tour" role="radio">🏆 Tournament · ${state.tourGames} games</button>
+        <button type="button" class="btn small alt dice" data-act="random" title="Let chance pick the next game">🎲 Random game</button>
+      </div>
+      <div class="tour-setup"><ol class="slots"></ol>
+        <p class="hint">Tap games to fill the slots (tap a slot to empty it). Empty slots are a 🎲 surprise,
+          🎲 next to a group picks one of that kind. The final counts double.</p>
+        <div class="row"><button type="button" class="btn small ghost" data-act="clear">Clear</button>
+          <button type="button" class="btn small" data-act="tourstart">🏆 Start tournament</button></div></div>
+      <div class="groups"></div>`;
+    for (const b of picker.querySelectorAll(".kind")) {
+      const on = (b.dataset.kind === "tour") === !!setup;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-checked", String(on));
+      b.onclick = () => {
+        if (b.dataset.kind === "tour") openTourSetup(); else state.tourSetup = null;
+        renderOverlay();
+        renderStrip();
+      };
+    }
+    picker.querySelector('[data-act="random"]').classList.toggle("hidden", !!setup);
+    picker.querySelector('[data-act="random"]').onclick = () => send({ t: "random" });
+    picker.querySelector(".tour-setup").classList.toggle("hidden", !setup);
+    if (setup) {
+      const ol = picker.querySelector(".tour-setup .slots");
+      setup.forEach((slot, i) => {
+        const li = document.createElement("li");
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "slot" + (slot === "?" ? " empty" : "");
+        const info = slotInfo(slot);
+        b.innerHTML = `<span class="n">${i + 1}</span><span class="icon"></span><span class="label"></span>`;
+        b.querySelector(".icon").textContent = info.icon;
+        b.querySelector(".label").textContent = info.name + (i === setup.length - 1 ? " ×2" : "");
+        b.title = slot === "?" ? "A surprise: picked when it comes up" : "Tap to empty this slot";
+        b.onclick = () => {
+          setup[i] = "?";
+          state.tourCursor = i;
+          localStorage.setItem(TOUR_KEY, JSON.stringify(setup));
+          renderOverlay();
+        };
+        li.append(b);
+        ol.append(li);
+      });
+      picker.querySelector('[data-act="clear"]').onclick = () => {
+        state.tourSetup = setup.map(() => "?");
+        state.tourCursor = 0;
+        localStorage.setItem(TOUR_KEY, JSON.stringify(state.tourSetup));
+        renderOverlay();
+      };
+      picker.querySelector('[data-act="tourstart"]').onclick = () => send({ t: "tour", slots: setup });
+    }
+    const groups = picker.querySelector(".groups");
+    const grouped = Object.entries(state.groups);
+    const loose = Object.keys(state.modes).filter((k) => !grouped.some(([, g]) => g.modes.includes(k)));
+    if (loose.length) grouped.push(["", { name: "More", icon: "🎮", modes: loose }]);
+    for (const [gkey, g] of grouped) {
+      const row = document.createElement("div");
+      row.className = "group";
+      row.innerHTML = `<div class="ghead"><span class="gname"></span></div><div class="modes" role="radiogroup"></div>`;
+      row.querySelector(".gname").textContent = `${g.icon} ${g.name}`;
+      row.querySelector(".modes").setAttribute("aria-label", g.name);
+      if (gkey) {
+        const dice = document.createElement("button");
+        dice.type = "button";
+        dice.className = "gdice";
+        dice.textContent = "🎲";
+        dice.title = setup ? `Add a random ${g.name} game` : `Random ${g.name} game`;
+        dice.setAttribute("aria-label", dice.title);
+        dice.onclick = () => (setup ? setSlot(`?${gkey}`) : send({ t: "random", group: gkey }));
+        row.querySelector(".ghead").append(dice);
+      }
+      for (const key of g.modes) {
+        const m = state.modes[key];
+        if (!m) continue;
+        const b = document.createElement("button");
+        b.type = "button";
+        const picks = setup ? setup.map((s, i) => (s === key ? i + 1 : 0)).filter(Boolean) : [];
+        const on = setup ? picks.length > 0 : key === state.room.mode;
+        b.className = "mode" + (on ? " on" : "");
+        b.setAttribute("role", "radio");
+        b.setAttribute("aria-checked", String(on));
+        b.title = m.blurb || "";
+        b.innerHTML = `<span class="icon"></span><span class="label"></span>`;
+        b.querySelector(".icon").textContent = m.icon;
+        b.querySelector(".label").textContent = m.name;
+        if (picks.length) {
+          const badge = document.createElement("span");
+          badge.className = "badge";
+          badge.textContent = picks.join("·");
+          b.append(badge);
+        }
+        b.onclick = () => (setup ? setSlot(key) : send({ t: "mode", mode: key }));
+        row.querySelector(".modes").append(b);
+      }
+      groups.append(row);
+    }
+    box.append(picker);
+  } else if (!tourRunning()) {
+    const picked = document.createElement("p");
+    picked.className = "picked";
+    picked.innerHTML = `<span class="icon"></span> <b></b>`;
+    picked.querySelector(".icon").textContent = modeInfo().icon;
+    picked.querySelector("b").textContent = modeInfo().name;
+    box.append(picked);
+  }
+  const blurb = document.createElement("p");
+  blurb.className = "blurb";
+  const arena = state.arenas[state.room.mode];
+  blurb.textContent = state.spinning ? "🎲 …" : (tourRunning() ? `Next: ${modeInfo().icon} ${modeInfo().name}. ` : "")
+    + (arena ? `${arena.icon} ${arena.name}: ` : "") + (modeInfo().blurb || "");
+  box.append(blurb);
   if (isHost) {
-    box.innerHTML = `<div class="modes" role="radiogroup" aria-label="Party game"></div>
-      <p class="blurb"></p>
-      <div class="bots"><span>Bots: <b>${bots}</b></span>
+    const extra = document.createElement("div");
+    extra.className = "setup";
+    extra.innerHTML = `<div class="bots"><span>Bots: <b>${bots}</b></span>
         <button class="btn small alt" data-act="addbot" type="button" ${full ? "disabled" : ""}>+ Add bot</button>
         <button class="btn small ghost" data-act="kickbot" type="button" ${bots ? "" : "disabled"}>− Remove bot</button></div>
       <div class="themes" role="radiogroup" aria-label="Art theme"><span>Art:</span></div>`;
-    const row = box.querySelector(".modes");
-    for (const [key, m] of modes) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "mode" + (key === state.room.mode ? " on" : "");
-      b.setAttribute("role", "radio");
-      b.setAttribute("aria-checked", key === state.room.mode);
-      b.innerHTML = `<span class="icon"></span><span class="label"></span>`;
-      b.querySelector(".icon").textContent = m.icon;
-      b.querySelector(".label").textContent = m.name;
-      b.onclick = () => send({ t: "mode", mode: key });
-      row.append(b);
-    }
-    const themes = box.querySelector(".themes");
+    const themes = extra.querySelector(".themes");
     for (const [key, th] of Object.entries(state.themes)) {
       const b = document.createElement("button");
       b.type = "button";
@@ -977,16 +1185,74 @@ function hostControls(isHost) {
       };
       themes.append(b);
     }
-    box.querySelector('[data-act="addbot"]').onclick = () => send({ t: "addbot" });
-    box.querySelector('[data-act="kickbot"]').onclick = () => send({ t: "kickbot" });
-  } else {
-    box.innerHTML = `<p class="picked"><span class="icon"></span> <b></b></p><p class="blurb"></p>`;
-    box.querySelector(".icon").textContent = modeInfo().icon;
-    box.querySelector("b").textContent = modeInfo().name;
+    extra.querySelector('[data-act="addbot"]').onclick = () => send({ t: "addbot" });
+    extra.querySelector('[data-act="kickbot"]').onclick = () => send({ t: "kickbot" });
+    box.append(extra);
   }
-  const arena = state.arenas[state.room.mode];
-  box.querySelector(".blurb").textContent = (arena ? `${arena.icon} ${arena.name}: ` : "") + (modeInfo().blurb || "");
   return box;
+}
+
+// 🎲 The roulette: flicks through the pool, slowing down, and lands on the pick.
+let rouletteRun = 0;
+function stopRoulette() {
+  rouletteRun++;
+  state.spinning = false;
+  $("roulette")?.classList.add("hidden");
+}
+function spinRoulette(r, delay = 0) {
+  const pool = (r.pool || []).filter((k) => state.modes[k]);
+  if (!state.modes[r.mode] || !pool.length) return;
+  const run = ++rouletteRun;
+  state.spinning = true;
+  let el = $("roulette");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "roulette";
+    el.className = "roulette hidden";
+    el.setAttribute("aria-live", "polite");
+    el.innerHTML = `<div class="r-title"></div><div class="r-icon"></div><div class="r-name"></div>`;
+    document.querySelector(".stage").append(el);
+  }
+  const t = state.tour;
+  const title = t && !t.done && state.room.state !== "playing"
+    ? `🏆 ${t.final ? "The final" : `Game ${t.i + 1}`} · 🎲` : "🎲 Random game";
+  const steps = [];
+  let last = null;
+  for (let i = 0; i < 18; i++) {
+    const choices = pool.length > 1 ? pool.filter((k) => k !== last) : pool;
+    last = choices[Math.floor(Math.random() * choices.length)];
+    steps.push(last);
+  }
+  if (steps[steps.length - 1] === r.mode && pool.length > 1) steps.pop();
+  steps.push(r.mode);
+  const show = (key) => {
+    el.querySelector(".r-icon").textContent = state.modes[key].icon;
+    el.querySelector(".r-name").textContent = state.modes[key].name;
+  };
+  setTimeout(() => {
+    if (run !== rouletteRun) return;
+    el.querySelector(".r-title").textContent = title;
+    el.classList.remove("hidden", "landed", "bye");
+    let i = 0;
+    const next = () => {
+      if (run !== rouletteRun) return;
+      show(steps[i]);
+      if (i === steps.length - 1) {
+        el.classList.add("landed");
+        sfx("star");
+        state.spinning = false;
+        if (state.room.state !== "playing") renderOverlay();
+        setTimeout(() => { if (run === rouletteRun) el.classList.add("bye"); }, 1500);
+        setTimeout(() => { if (run === rouletteRun) el.classList.add("hidden"); }, 1900);
+        return;
+      }
+      sfx("tick", false, true);
+      const k = i / (steps.length - 1);
+      i += 1;
+      setTimeout(next, 55 + 330 * k * k); // slows down towards the end
+    };
+    next();
+  }, delay);
 }
 
 function renderOverlay() {
@@ -999,24 +1265,35 @@ function renderOverlay() {
   if (st === "lobby") {
     ov.innerHTML = `<div class="card"><h2>Room ${state.room.code}</h2>
       <p>Share the code or this link with friends:<br><b class="link"></b></p>
-      <p>${isHost ? "Pick a game, add bots if you like, then hit <b>Start round</b>." : "Waiting for the host to start…"}</p></div>`;
+      <p>${tourRunning() ? "🏆 A tournament is about to start!"
+        : isHost ? "Pick a game (or 🎲, or a 🏆 tournament), add bots if you like, then hit <b>Start round</b>."
+        : "Waiting for the host to start…"}</p></div>`;
     ov.querySelector(".link").textContent = link;
   } else {
     const ranked = [...state.players.values()].sort((a, b) => b.score - a.score);
     const winners = roundWinners();
     const iWon = winners.some((p) => p.id === state.me);
-    const title = !winners.length ? "Nobody scored!"
+    const tour = state.tour;
+    const champs = tour?.done ? tour.champions.map((id) => state.players.get(id)).filter(Boolean) : [];
+    const title = champs.length
+      ? (champs.length === 1 && champs[0].id === state.me ? "🏅 You are the champion!"
+        : `🏅 ${champs.map((p) => (p.id === state.me ? "You" : p.name)).join(" & ")} ${champs.length > 1 ? "share the cup" : "is the champion"}!`)
+      : !winners.length ? "Nobody scored!"
       : iWon && winners.length === 1 ? "🏆 You win!"
       : `🏆 ${winners.map((p) => (p.id === state.me ? "You" : p.name)).join(" & ")} ${winners.length > 1 ? "tie" : "wins"}!`;
+    const roundMode = state.roundMode || state.room.mode;
+    const footer = tourRunning() ? "The next game starts by itself." + (isHost ? " Or press <b>Next game now</b>." : "")
+      : isHost ? "Pick the next game and press <b>Play again</b>." : "Waiting for the host…";
     ov.innerHTML = `<div class="card"><h2 class="win-title"></h2>
       <div class="tables">
-        <div><h3>This round</h3><ol class="round"></ol></div>
-        <div><h3>⭐ Party standings</h3><ol class="party"></ol></div>
+        <div><h3 class="round-title">This round</h3><ol class="round"></ol></div>
+        <div><h3>${tour ? "🏆 Tournament" : "⭐ Party standings"}</h3><ol class="party"></ol></div>
         <div><h3>🏆 All time</h3><ol class="alltime"></ol></div>
       </div>
-      <p>${isHost ? "Pick the next game and press <b>Play again</b>." : "Waiting for the host…"}</p></div>`;
+      <p>${footer}</p></div>`;
     ov.querySelector(".win-title").textContent = title;
-    const [one, many] = UNITS[state.room.mode] || ["point", "points"];
+    if (state.modes[roundMode]) ov.querySelector(".round-title").textContent = `${state.modes[roundMode].icon} This round`;
+    const [one, many] = UNITS[roundMode] || ["point", "points"];
     const medals = ["🥇", "🥈", "🥉"];
     let place = 0;
     ranked.forEach((p, i) => {
@@ -1028,7 +1305,17 @@ function renderOverlay() {
       li.textContent = `${medal}${p.name}${p.bot ? " 🤖" : ""} — ${p.score} ${p.score === 1 ? one : many}${gain}`;
       ov.querySelector(".round").append(li);
     });
-    const byParty = [...state.players.values()].sort((a, b) => (b.party || 0) - (a.party || 0));
+    if (tour) {
+      for (const r of tour.standings) {
+        const p = state.players.get(r.id);
+        if (!p) continue;
+        const li = document.createElement("li");
+        li.classList.toggle("me", p.id === state.me);
+        li.textContent = `${tour.champions.includes(p.id) ? "🏅 " : ""}${p.name}${p.bot ? " 🤖" : ""} — ${r.points} pts${r.wins ? ` · ${r.wins}🥇` : ""}`;
+        ov.querySelector(".party").append(li);
+      }
+    }
+    const byParty = tour ? [] : [...state.players.values()].sort((a, b) => (b.party || 0) - (a.party || 0));
     for (const p of byParty) {
       const li = document.createElement("li");
       li.classList.toggle("me", p.id === state.me);
@@ -1085,8 +1372,9 @@ function fillBoard(ol, limit, board = state.board) {
       li.title = r.played ? `${r.played} round${r.played === 1 ? "" : "s"} of ${modes[board.mode]?.name || board.mode}` : "";
     } else {
       const fav = r.fav && modes[r.fav] ? ` ${modes[r.fav].icon}` : "";
-      li.textContent = `${who} — ${r.stars} ⭐ · ${r.wins} 🏆${fav}`;
-      li.title = `${r.rounds} rounds · ${r.wins} wins · ${r.podiums} podiums`;
+      li.textContent = `${who} — ${r.stars} ⭐ · ${r.wins} 🏆${r.cups ? ` · ${r.cups} 🏅` : ""}${fav}`;
+      li.title = `${r.rounds} rounds · ${r.wins} wins · ${r.podiums} podiums`
+        + (r.tours ? ` · ${r.tours} tournament${r.tours === 1 ? "" : "s"}, ${r.cups || 0} won` : "");
     }
     ol.append(li);
   });
@@ -3124,7 +3412,8 @@ function hudText(left) {
 function drawHud(t) {
   if (state.room.state !== "playing") return;
   const left = Math.max(0, (state.room.endsAt - t) / 1000);
-  if (t > noticeTimer) setStatus(left > 0 ? hudText(left) : "Time!");
+  const tourTag = tourRunning() ? (state.tour.final ? "🏆 Final · " : `🏆 ${state.tour.i + 1}/${state.tourGames} · `) : "";
+  if (t > noticeTimer) setStatus(tourTag + (left > 0 ? hudText(left) : "Time!"));
   if (state.flash > 0) {
     ctx.fillStyle = `rgba(255,107,91,${state.flash * 0.35})`;
     ctx.fillRect(0, 0, W, H);
@@ -3169,7 +3458,12 @@ function loop(t) {
     p.y += ((p.ty ?? p.y) - p.y) * k;
   }
   if (state.room.state !== "playing" && t > noticeTimer) {
-    setStatus(state.room.state === "results" ? "Round over!" : `Lobby — next up: ${modeInfo().name}`);
+    const count = tourCountdown();
+    if (count) {
+      setStatus(count);
+      const el = document.querySelector("#overlay .tour-count");
+      if (el && el.textContent !== count) el.textContent = count;
+    } else setStatus(state.room.state === "results" ? "Round over!" : `Lobby — next up: ${state.spinning ? "🎲 …" : modeInfo().name}`);
   }
   if (T.toon) ctx = toon.beginFrame(W, H);
   ctx.save();

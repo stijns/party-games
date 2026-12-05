@@ -3,21 +3,14 @@
 ## Shape of the app
 - `server.py` (aiohttp) serves `public/` and the `/ws` WebSocket; `game.py` has rooms, modes,
   themes menu, party points; `bots.py` simulates bots server-side. `Room.update()` runs 20×/s.
-- `scoreboard.py`: all-time board across all rooms (owner asked for "all time across all
-  rooms", identity = "user name + some google account identifier"). JSON at
-  `$DATA_DIR/scoreboard.json` (default `./data/`, git-ignored; tests pass `make_app(tmp_path)`).
-  Key = sha256(account + lowercased name)[:16]. Account = auth-proxy header if present
-  (`ACCOUNT_HEADERS`), else the browser's random `pp-uid` from localStorage. The hosting
-  note says the visitor's identity is NOT passed on, so in practice it's the browser id;
-  if the owner can make the proxy forward an email header it picks that up automatically.
-  `Room.on_round_end(mode, results)` is called from `_award_party_points`; bots and rounds
-  with `started_with < 2` are skipped. Client: `GET scoreboard` (relative), lobby page list
-  + "All time" column on the results card; your row is matched by `pp-key`.
-- Per-game boards (run 32): `GET scoreboard?mode=KEY` (400 for unknown) ranks by wins in that
-  mode, then `best[mode]`; "played in mode" = presence in `best`. `played` per-mode counts
-  only exist since run 32 (older entries → `played: null`). Every response carries `modes`
-  (name/icon) because the lobby page shows it before any WebSocket `welcome`. Lobby tabs
-  live in `#board-tabs`; `state.board` is always the overall board (results card uses it).
+- `scoreboard.py`: all-time board across all rooms, JSON at `$DATA_DIR/scoreboard.json`
+  (default `./data/`, git-ignored; tests pass `make_app(tmp_path)`). Key = sha256(account +
+  lowercased name)[:16]; account = auth-proxy header if present (`ACCOUNT_HEADERS`), else the
+  browser's random `pp-uid` (in practice always the browser id: the proxy passes no identity).
+  `Room.on_round_end(mode, results)` from `_award_party_points`; bots and rounds with
+  `started_with < 2` skipped. `GET scoreboard[?mode=KEY]` (relative URL; per-game board ranks
+  wins in that mode then `best[mode]`; every response carries `modes` for the lobby tabs).
+  Per-mode `played` only since run 32; `cups`/`tours` (tournaments) since run 38.
 - Client is plain ES modules, no build step: `public/main.js` (lobby, physics, renderer,
   WebRTC) imports `public/retro.js` (16-bit theme) and `public/toon.js` (32-bit cartoon theme).
 - Deployed under a path prefix (`/shared/apps/party-games/`): every URL in the client must be
@@ -72,26 +65,16 @@
 - Platforms with h > 30 are "floor slabs" (drawn and treated as floors: Crown never picks them,
   shelters/micro "floor" use them).
 - Keys "color" (= Perfect Match) and "crumble" (= Hex-A-Gone) were kept so all-time stats carry over.
-- Scrolling arenas (run 35): `width` > 960 (race) or `top` < 0 (tower: the level goes UP into
-  negative y, so every `y > H` fall check and confetti/debris culling still work). `loop()` draws
-  backdrop + tint + `drawDeco` in screen space, then `ctx.translate(-camX, -camY)` for the world,
-  then weather/HUD/`drawProgress` in screen space. `say()` clamps to `camX`; use `onScreen()` to
-  cull. `updateCamera` follows you (ghosts: the best player still going). retro.js caches
-  platform art per level at world size (`platsFor`); the retro backdrop gets `SOLID_FLOOR` in
-  scrolling arenas so its screen-space fire pit doesn't show (pits are drawn in world by `drawPits`).
+- Scrolling arenas (run 35): `width` > 960 (race) or `top` < 0 (tower goes UP into negative y).
+  `loop()`: backdrop/deco in screen space, `ctx.translate(-camX, -camY)` for the world, HUD in
+  screen space. Use `onScreen()` to cull; retro caches platform art per level (`platsFor`).
 - Moving hazards are pure functions of the round clock: `hammer_head`/`boulder_at`/`lava_y` in
   game.py = `hammerHead`/`boulderAt`/`lavaY` in main.js. Client clock = `roundClock()` from the
   snapshot's `elapsed` (lobby: its own clock; the server only whacks bots while playing).
   Humans get hit client-side (and send `whack` so others see it); bots in `_update_bots`.
-- Obstacle Dash (`race`): `_race_course()`. Tip Toe `tiptoe` pairs; `room.fakes` (one per pair,
-  sent in the snapshot) are non-solid for clients and bots (physics gets gone|fakes) but NOT
-  blocked in bot pathing, so bots get fooled. Reveal = server sees someone's feet cross the tile
-  top going down (`Player.prev_feet`). Checkpoints: client tracks `state.cp` for respawn; server
-  tracks `progress` for score. First finish cuts the clock to RACE_HURRY. Bots ~21-34 s.
-- Lava Tower (`tower`): `_lava_tower()` generated from a fixed seed (same every round). Score =
-  metres (platform y, 50 px) + `bonus` (summit order, lava KOs via `hit_by`). Ends when nobody is
-  still climbing. Out bots are placed on the summit; out humans respawn there. Bots fall out
-  around 35-45 s (stomps, crumbly ledges); a good bot summits ~50 s.
+- Obstacle Dash: `room.fakes` (Tip Toe) are non-solid but NOT blocked in bot pathing (bots get
+  fooled); reveal = feet crossing the tile top (`prev_feet`). Lava Tower: fixed-seed
+  `_lava_tower()`, score = metres + `bonus`; out players go to the summit.
 - Adding a platform mode touches: `MODES` (+ `ELIMINATION`, + `PIT_MODES` if falling counts), `ARENAS`,
   `start_round`, `_reset_extras`, `update`, `snapshot`, `_bot_goal`; client `onMessage`,
   `applyRoom`, `hudText`, `scoreLabel`, `UNITS`, a draw function in `loop()`; README,
@@ -116,46 +99,61 @@
 - Theme fields used by game text: `dropWord`, `dropIcon`, `outText`, `goldName`, `goldWord`,
   `bonkText`, `stealText`, `confetti`, `weather`, `panels` (Perfect Match [name, colour] ×4),
   `rope`/`ropeWord`, `plat.tops` (debris colours), `block`. Keep every theme filling them.
-- **`toon` = Wiggle World (default since run 36**, owner asked for a "cartoonish 32 bit" default).
-  Drawn by `public/toon.js`; draw functions in main.js have `if (T.toon)` branches next to
-  the `if (T.pixel)` (retro) ones. Key trick: `loop()` swaps the global `ctx` (now `let`; the
-  real one is `mainCtx`) for a 480×270 canvas scaled 0.5 (`toon.beginFrame`), and
-  `toon.endFrame` blows it up nearest-neighbour → everything (even paper-path code) gets
-  2px pixels. Text would be unreadable at half res, so it goes through
-  `toon.crisp(ctx, fn)`: queued with the current transform + alpha and replayed sharp on
-  `mainCtx` after the blow-up (so all text ends up on top). Fading text uses `toon.stamp()`
-  (pre-rendered canvas) because outline+fill drawn with alpha look murky. Line widths in
-  toon art should be ≥ 4 to survive the halving.
-- Toon has no hue wash (`drawArenaBack` skips it) and no tower darkening: instead each arena
-  gets a palette from `MOODS` picked by `level.deco` (`DECO_MOOD`), cached on the level as
-  `_toonMood`. Sky/hills/platform art are cached canvases; hills are 960-wide tileable strips
-  with parallax on `state.cam`. `paperBlob` → `toon.blob` (ink outline + cel rim) so
-  generic shapes (snowballs, mallets, boulders) match. Pits/lava = `toon.drawLiquid`.
-- Toon players: accessory per player = hash of id (`ACCESSORIES`), dust `puff`s are module
-  state drawn by `toon.drawPuffs` (called in loop before players). Pencil Rain drops pianos.
+- **`toon` = Wiggle World (default since run 36)**, `public/toon.js`; main.js draw functions
+  have `if (T.toon)` / `if (T.pixel)` branches. `loop()` swaps the global `ctx` (`let`; real one
+  = `mainCtx`) for a 480×270 canvas (`toon.beginFrame`), `toon.endFrame` blows it up
+  nearest-neighbour. Text goes through `toon.crisp(ctx, fn)` (replayed sharp on top); fading
+  text via `toon.stamp()`. Line widths ≥ 4. Per-arena palettes: `MOODS` by `level.deco`.
 - `retro` (Pixel Riot, 16-bit, default runs 26-35): `pixel: true`, retro.js, 3px grid, `ptext()`
   bitmap font, webcam faces posterized 18×18, `postFX` scanlines/glitches. Paper themes write
   in ink `#2b2233`; `inkToWhite()` swaps it for white in retro and toon captions.
 - Theme preference: localStorage `pp-art`, only saved when the host clicks a theme button
   (so people who never picked one get the new default; the old `pp-theme` key is ignored).
 
+## Picker groups, 🎲 random, tournaments (run 38)
+- `GROUPS` in game.py (6 kinds; each mode in exactly one, copied onto `MODES[k]["group"]`;
+  a test checks it). Welcome sends `groups` + `tourGames`. Adding a mode: put it in a group.
+- `Room.pick_random(group)` (msg `random`) and tournament surprise slots call `_spin()`, which
+  bumps `room.roulette = {seq, mode, pool}` in the snapshot; the client plays `spinRoulette`
+  once per new seq (`state.rouletteSeen`, initialised from welcome so joiners don't replay).
+  While it spins `state.spinning` hides the pick in the card/status (no spoilers).
+- Tournament: `Room.tour` dict (slots: mode | "?" | "?group"; games resolved lazily by
+  `_tour_pick` when that game comes up, preferring unplayed modes of unplayed groups).
+  `_end_round(now)` -> `_tour_round_over`: TOUR_POINTS by place (ties share, score 0 = 0 pts),
+  final ×2, then picks the next game and sets `next_at` (TOUR_BREAK 15 s; first game
+  TOUR_FIRST_DELAY 8 s); `update()` auto-starts when `next_at` passes. `start_round` clears
+  `next_at` (host "Next game now"). While running, `set_mode`/`pick_random`/`start_tour`
+  refuse; internal switches use `_switch_mode`. A done tour stays in the snapshot (champion
+  card) until the host picks/starts something, which clears it. `on_tour_end` ->
+  `Scoreboard.record_tour` (cups for champions, ties share). Msgs: `tour {slots}`, `tourend`.
+- Client: `hostControls` builds kind toggle (one game / tournament), setup slots
+  (`state.tourSetup`, saved in localStorage `pp-tour`), group rows with 🎲; `tourPanel` shows
+  progress for everyone. After a round the room's mode is already the NEXT game, so the
+  results card/strip use `state.roundMode` (set in applyRoom when playing -> results).
+- Phones (≤640px): the overlay card is static under the canvas (it didn't fit inside).
+
 ## Testing
-- `python -m pytest` (103 tests; scrolling arenas in tests/test_scrolling.py, the
+- `python -m pytest` (109 tests; tournaments in tests/test_tournament.py; scrolling arenas in tests/test_scrolling.py, the
   non-platform games in tests/test_arcade.py). Bot-only sim of every mode (4 bots, a few seeds) is a quick
   balance/crash check: see the loop in `test_bots_play_every_mode_without_crashing`. A venv with playwright + chromium exists at `/data/tmp/venv`
   (outside the repo; may not survive; Pillow added in run 36 for crops). No `node` here: syntax
   errors only show in the browser (pageerror). Fake webcam: chromium args
   `--use-fake-ui-for-media-stream --use-fake-device-for-media-stream`.
 - Port 8765 is taken on this machine by something else; use a random high port.
-- `ps`/`pkill` aren't installed; find the server pid via `/proc/*/cmdline` (exclude your own
-  shell, whose cmdline contains the same pattern: killing it aborts the command).
+- `ps`/`pkill` aren't installed; find the server pid via `/proc/*/cmdline`. Write the kill
+  loop to a script file first and run it in a separate command, else it matches (and kills)
+  your own shell whose cmdline contains the pattern.
+- Whole-tournament browser checks: run a harness outside the repo that imports `game`, sets
+  every `MODES[k]["seconds"]` short and `TOUR_BREAK` low, then `server.make_app(...)`. (Boom
+  Maze's HURRY then starts at once, so rounds end instantly; that's the harness, not a bug.)
 
 ## Ideas not done
 - More race courses / sections (the camera now exists): wind fans, moving platforms (would need
   carrying in step() and Bot.physics), doors (needs solid walls: physics is one-way floors only).
 - More non-platform games: top-down soccer/air hockey (teams), a drawing/guessing game,
   rhythm, kart race. Quiz: more question kinds (odd one out by tapping a grid).
-- A "🎲 random game" pick (Mario Party roulette); team 2v2 games; a board-game layer.
+- Team 2v2 games; a board-game layer (Mario Party map between tournament games).
+- Tournament: choose length (3/5 games), a guest-visible setup preview, roulette sounds per theme.
 - Scoreboard: results card could show the current game's board; weekly/monthly boards.
 - Theme-specific sound sets; retro/toon art for pads, belts, signboards, flags and the course
   map (they use the generic INK paths). Toon: per-mood landmarks (castle, chimneys, volcano).
