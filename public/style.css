@@ -171,6 +171,11 @@ canvas {
   }
   .touch .throw-btn { display: none; }
   .touch.snow .throw-btn { display: block; }
+  /* games seen from above: a d-pad and an action button (bomb / boost); the quiz is tapped on the canvas */
+  .touch .ud-btn { display: none; }
+  .touch.top .ud-btn, .touch.top .throw-btn { display: block; }
+  .touch.top [data-key="jump"] { display: none; }
+  .touch.show { display: none; }
 }
 
 /* results: this round + party standings side by side */

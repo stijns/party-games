@@ -11,7 +11,7 @@
   <main id="lobby" class="screen">
     <h1 class="logo"><span>Paper</span><span>cut</span> <span>Party</span>
       <canvas id="logo-pix" class="logo-pix" width="640" height="204" aria-hidden="true"></canvas></h1>
-    <p class="tagline">Fifteen party games in fifteen arenas, face to face — bring friends or add bots.</p>
+    <p class="tagline">Eighteen party games, face to face: platform chaos, top-down mayhem and a quiz show. Bring friends or add bots.</p>
     <div class="card">
       <div class="cam-preview">
         <video id="preview" autoplay muted playsinline></video>
@@ -34,7 +34,9 @@
       Win rounds for ⭐ party points, which carry over from game to game. Every game has its own arena.<br>
       Games: 🔘 Button Snatch · 💣 Hot Potato · 👑 Crown Hill · ✏️ Pencil Rain · 🎨 Perfect Match · ❓ Block Party · ⭐ Star Chase<br>
       🪢 Jump Rope · 🥊 Bumper Brawl · 🧱 Hex-A-Gone · ⚡ Micro Mayhem · ❄️ Snowball Fight · 🖌️ Paint Party<br>
-      🏁 Obstacle Dash · 🌋 Lava Tower</p>
+      🏁 Obstacle Dash · 🌋 Lava Tower<br>
+      Seen from above (arrows to move or steer, Space for the action): 💥 Boom Maze · 🏍️ Light Trails<br>
+      Quiz show (keys 1–4 or tap a card): 🧠 Brain Blitz</p>
     <section class="card board" aria-labelledby="board-title">
       <h2 id="board-title">🏆 All-time scoreboard</h2>
       <p id="board-meta" class="board-meta">Every room, every round. You're you by your name on this browser.</p>
@@ -60,6 +62,8 @@
     <section id="strip" class="strip" aria-label="Players"></section>
     <div id="touch" class="touch">
       <button data-key="left" aria-label="Left">◀</button>
+      <button data-key="up" aria-label="Up" class="ud-btn">▲</button>
+      <button data-key="down" aria-label="Down" class="ud-btn">▼</button>
       <button data-key="right" aria-label="Right">▶</button>
       <button data-key="throw" aria-label="Throw" class="throw-btn">❄</button>
       <button data-key="jump" aria-label="Jump">⤒</button>

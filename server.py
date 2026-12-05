@@ -139,6 +139,9 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
                     if gone:
                         await broadcast(app, room.code, {"t": "left", "id": gone,
                                                          "host": room.host})
+            elif kind == "g":  # Boom Maze / Light Trails / Brain Blitz input
+                for out in room.game_msg(pid, msg):
+                    await broadcast(app, room.code, out)
             elif kind == "whack":  # a human got hit by a hammer/boulder: show the others
                 p = room.players.get(pid)
                 if p is not None and room.mode == "race" and room.state == "playing":

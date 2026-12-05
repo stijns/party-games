@@ -748,6 +748,18 @@ function drawAccessory(g, p, t, hy, hr, bot) {
   }
 }
 
+// Just the head (helmet, face and hat) at (x, y) with radius r: the games seen from above
+// and the quiz show (arcade.js) use it.
+export function drawHead(g, p, t, o, x, y, r) {
+  g.save();
+  g.translate(x, y);
+  const k = r / 24;
+  g.scale(k, k);
+  drawFace(g, p, t, o, 0, 24);
+  drawAccessory(g, p, t, 0, 24, o.bot);
+  g.restore();
+}
+
 // Draw a cartoon buddy with its feet at (p.x, p.y + 25).
 // o: {face: <video>|null, mirror, bot, squash, king, ghost}
 export function drawPlayer(g, p, t, o) {

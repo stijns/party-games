@@ -23,7 +23,42 @@
 - Deployed under a path prefix (`/shared/apps/party-games/`): every URL in the client must be
   relative (WebSocket is `new URL("ws", location.href)`). Page needs the trailing slash.
 
-## Game modes (15) and arenas (run 34 rework, run 35 scrolling arenas)
+## Non-platform games (run 37: owner wanted "real variety", not only side-view platformers)
+- `boom` 💥 Boom Maze (top-down Bomberman, `maze.py`), `trails` 🏍️ Light Trails (top-down
+  Tron, `trails.py`), `quiz` 🧠 Brain Blitz (quiz show, `quiz.py`). `MODES[k]["view"]` is
+  "top"/"show" (absent = platformer). `GAMES` in game.py maps mode -> class; `Room.game` is the
+  instance during a round (None otherwise, cleared in `_reset_extras`). Interface: `update`,
+  `update_bots`, `on_msg(pid, msg, now)`, `snapshot(now)` (sent as `room.game`).
+  `Room._update_bots` returns early for these modes (platform bots are idle/hidden).
+- Protocol: client -> `{"t":"g","k":...}` (server.py routes to `Room.game_msg`); server ->
+  `{"t":"g","k":...}` events; main.js hands them to `arcade.onEvent`.
+- ARENAS entries for them are a plain floor + `view` + `board` (preview data: grid size,
+  spawns, speeds) so everything expecting an arena keeps working; the lobby draws the board
+  as a preview (maze with everyone at a start corner, trails start lines, the quiz stage).
+- Client: `public/arcade.js` (init(api) with helpers from main.js: say, head, drawBomb,
+  sfx...). `loop()` takes the `flat` branch: `arcade.step` instead of `step()`, then
+  `arcade.draw`, booms/confetti/pops, `drawHud`, `finishFrame` (banner, postFX, toon blow-up).
+  `drawHead()` in main.js (+ `toon.drawHead`) draws just a face in each theme. Keys: extra
+  `KEYMAP2` (up/down/act); `arcade.key(e)` runs first (1-4 answer the quiz). Canvas
+  pointerdown -> `arcade.click` (quiz cards). Touch: `.touch.top` shows ▲▼ and the action
+  button (💣/⚡), `.touch.show` hides the pad (tap the cards).
+- Boom Maze: humans move client-side (`tryMove`: lanes + corner assist, bombs block except
+  the one you stand on) and send `pos`; the server judges flames against reported cells.
+  Speed constants are mirrored (SPEED/SPEED_UP via `board`). Bots: BFS over the grid, a
+  `danger` map (bomb blast cells with seconds left + next closing cells), `_escape` only
+  enters a cell if it's through before it burns. Pitfall fixed: walking must line up on one
+  axis then the other, else bots oscillate and blow themselves up. HURRY: last 34 s the
+  maze closes (`SPIRAL`), a falling block = out.
+- Light Trails: fully server-side grid, substeps of 1/120 s, per-rider accumulators (boost
+  = 0.6× step time). Riders crashing in the same substep are all marked dead before anyone
+  scores. Heats: ready (2.2 s) -> run -> over (2.4 s); no new heat if < ~8 s left (round
+  ends early). Client interpolates heads between cells using `step`.
+- Brain Blitz: questions are generated (`make_question`, 9 kinds incl. "draw" quick draw);
+  `answer` stays secret until `reveal`. Phases per question: intro (1.4 s) -> watch (kind
+  specific) -> answer window -> reveal (3.2 s); everyone answered -> reveal after 0.4 s.
+  Round ends after 10 questions by cutting `room.round_ends` (clients learn via `state`).
+
+## Game modes (15 platformers) and arenas (run 34 rework, run 35 scrolling arenas)
 - Owner (run 34): games "all look and feel the same" -> every mode got its own arena in
   `game.py ARENAS` (keyed by mode, built by `_arena()`): platforms, spawns, spots (coins/star),
   `physics` multipliers (g, jump, run, accel, fric), `pads` (springs: x, y, w, launch speed),
@@ -36,11 +71,7 @@
   reach and gap widths. `test_every_arena_lets_bots_reach_every_platform` checks every arena.
 - Platforms with h > 30 are "floor slabs" (drawn and treated as floors: Crown never picks them,
   shelters/micro "floor" use them).
-- Modes: buttons (Rooftop Loop: wrap + belts), potato (Bouncy Castle: springs), crown (Ice
-  Peak: ice), rain (Shelter Field), color = **Perfect Match** (memory, tiles drop), blocks
-  (Conveyor Factory), star (Moon Base: low gravity), rope (Jump Club), bumper (Sumo Ring),
-  crumble = **Hex-A-Gone**, micro = **Micro Mayhem**, snowball = **Snowball Fight**,
-  paint = **Paint Party**. Keys "color"/"crumble" were kept so all-time stats carry over.
+- Keys "color" (= Perfect Match) and "crumble" (= Hex-A-Gone) were kept so all-time stats carry over.
 - Scrolling arenas (run 35): `width` > 960 (race) or `top` < 0 (tower: the level goes UP into
   negative y, so every `y > H` fall check and confetti/debris culling still work). `loop()` draws
   backdrop + tint + `drawDeco` in screen space, then `ctx.translate(-camX, -camY)` for the world,
@@ -61,7 +92,7 @@
   metres (platform y, 50 px) + `bonus` (summit order, lava KOs via `hit_by`). Ends when nobody is
   still climbing. Out bots are placed on the summit; out humans respawn there. Bots fall out
   around 35-45 s (stomps, crumbly ledges); a good bot summits ~50 s.
-- Adding a mode touches: `MODES` (+ `ELIMINATION`, + `PIT_MODES` if falling counts), `ARENAS`,
+- Adding a platform mode touches: `MODES` (+ `ELIMINATION`, + `PIT_MODES` if falling counts), `ARENAS`,
   `start_round`, `_reset_extras`, `update`, `snapshot`, `_bot_goal`; client `onMessage`,
   `applyRoom`, `hudText`, `scoreLabel`, `UNITS`, a draw function in `loop()`; README,
   index.html help line + tagline; `tests/test_server.py` asserts the exact set of mode keys.
@@ -71,22 +102,8 @@
   clip, else overlapping holes cancel out).
 - PIT_MODES (bumper, crumble, color): server sees `y > FALL_Y`; client falls to H+300 before
   respawning so a 20 Hz update surely lands there. Bots: `bot.physics()` returning True.
-- Perfect Match timeline: `call` event (panels, color, show, in) -> colours shown `show` s
-  -> blank, colour announced client-side (`r.called`) -> at `call_ends` the wrong tiles go
-  into `gone` for DROP_SECONDS (only if someone is safe). Outs happen by falling only.
-- Hex-A-Gone: touched tile -> `cracks[i]` fuse (TILE_FUSE 1.3 s) -> gone forever. Bot-only sims
-  end in ~15 s with 4 bots (tile:player ratio is the limit; 64 tiles). Humans hop more carefully.
-- Pencil Rain drops are `[x, tip_y, speed, heavy]`; non-heavy ones stop on shelters (`thunk`),
-  wave pencils are heavy and go through (and damage) them. Shelter hp shows via `crack`.
-- Micro Mayhem: `MICROS` (server kinds; wording in `MICRO_TEXT` in main.js). `_new_micro` ->
-  intro (MICRO_INTRO) -> window -> `_micro_passes` judged at the end (freeze/move tracked per
-  tick; stomp/touch via `micro["done"]`). `rev` flips controls client-side only. Bots get a
-  per-micro `blunder` roll so they fail sometimes.
-- Snowball Fight: client sends `throw` (with facing); server simulates balls (2 substeps,
-  platforms block them), `splat` with `hit` -> +1, stun, knockback. Player `f` is kept from
-  `pos` messages. Bots throw when level with someone and jump over incoming balls.
-- Paint Party: `room.paint` = platform -> owner per CELL (40 px); score = cells owned;
-  `paint` events batch changed cells; a stomp splashes ±SPLASH cells (full map in `bonk`).
+- Micro Mayhem: `MICROS` (wording in `MICRO_TEXT` in main.js), judged at the end of the window
+  by `_micro_passes`; `rev` flips controls client-side only; bots roll a per-micro `blunder`.
 - Speed tweaks (bomb holder ×1.15, star holder ×0.9) are mirrored in `step()` and
   `_update_bots`. `Room.update()` clamps dt to 0.1 s: in tests, step in 0.05 s increments.
 - Pitfall seen: a bot goal that only re-picks "when next_think is near" never re-picks
@@ -123,7 +140,8 @@
   (so people who never picked one get the new default; the old `pp-theme` key is ignored).
 
 ## Testing
-- `python -m pytest` (87 tests; scrolling arenas in tests/test_scrolling.py). Bot-only sim of every mode (4 bots, a few seeds) is a quick
+- `python -m pytest` (103 tests; scrolling arenas in tests/test_scrolling.py, the
+  non-platform games in tests/test_arcade.py). Bot-only sim of every mode (4 bots, a few seeds) is a quick
   balance/crash check: see the loop in `test_bots_play_every_mode_without_crashing`. A venv with playwright + chromium exists at `/data/tmp/venv`
   (outside the repo; may not survive; Pillow added in run 36 for crops). No `node` here: syntax
   errors only show in the browser (pageerror). Fake webcam: chromium args
@@ -135,6 +153,8 @@
 ## Ideas not done
 - More race courses / sections (the camera now exists): wind fans, moving platforms (would need
   carrying in step() and Bot.physics), doors (needs solid walls: physics is one-way floors only).
+- More non-platform games: top-down soccer/air hockey (teams), a drawing/guessing game,
+  rhythm, kart race. Quiz: more question kinds (odd one out by tapping a grid).
 - A "🎲 random game" pick (Mario Party roulette); team 2v2 games; a board-game layer.
 - Scoreboard: results card could show the current game's board; weekly/monthly boards.
 - Theme-specific sound sets; retro/toon art for pads, belts, signboards, flags and the course

@@ -18,6 +18,9 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable
 
+import maze
+import quiz
+import trails
 from bots import BOT_NAMES, JUMP_V, PH, PW, RUN, Bot
 
 WIDTH, HEIGHT = 960, 540
@@ -176,10 +179,29 @@ MODES = {
               "blurb": "Climb! The lava rises faster and faster. Cracked ledges crumble, springs "
                        "skip floors, stomps knock rivals down. A point per metre, a big bonus "
                        "for reaching the top first."},
+    # Not platformers: seen from above ("top") or a quiz show ("show"). Their rules live
+    # in their own modules (GAMES below); the client draws them in public/arcade.js.
+    "boom": {"name": "Boom Maze", "icon": "\U0001f4a5", "seconds": 120, "view": "top",
+             "blurb": "Top-down bomb maze: arrows to walk, Space to drop a bomb. Blast crates for "
+                      "power-ups (\U0001f525 bigger blasts, \U0001f4a3 more bombs, \U0001f45f speed), "
+                      "catch rivals in the flames. Two hearts each; last one standing wins big."},
+    "trails": {"name": "Light Trails", "icon": "\U0001f3cd\ufe0f", "seconds": 100, "view": "top",
+               "blurb": "Light cycles seen from above: your bike never stops and leaves a wall behind "
+                        "it. Steer with the arrows, Space to boost. Every crash scores for everyone "
+                        "still riding; the last rider of each heat gets +3."},
+    "quiz": {"name": "Brain Blitz", "icon": "\U0001f9e0", "seconds": 180, "view": "show",
+             "blurb": "A quiz show: count the stampede, quick sums, remember the order, spot what's "
+                      "missing, a quick draw\u2026 Answer with 1-4 or tap a card. Right answers score, "
+                      "the fastest score extra."},
 }
 
+# The non-platform games: each keeps its own state in an object (Room.game) with
+# update/update_bots/on_msg/snapshot.
+GAMES = {"boom": maze.BoomMaze, "trails": trails.LightTrails, "quiz": quiz.BrainBlitz}
+PREVIEWS = {"boom": maze.preview(), "trails": trails.preview(), "quiz": quiz.preview()}
+
 # Modes where you can be knocked out (latecomers watch as ghosts).
-ELIMINATION = ("potato", "rain", "color", "rope", "crumble", "micro", "tower")
+ELIMINATION = ("potato", "rain", "color", "rope", "crumble", "micro", "tower", "boom")
 # Modes where falling into the pit counts (the server watches for it).
 PIT_MODES = ("bumper", "crumble", "color")
 
@@ -374,6 +396,15 @@ ARENAS = {
         pads=[(455, 500, 50, 1100)], hue=320, deco="splats"),
     "race": _race_course(),
     "tower": _lava_tower(),
+    # The non-platform games don't use platforms; a plain floor keeps the bots' bodies
+    # (and everything that expects an arena) happy. `view` and `board` tell the client
+    # what to draw instead (the lobby shows the board as a preview).
+    "boom": _arena("Crate Maze", "\U0001f9f1", [FLOOR], deco="none", view="top",
+                   board=PREVIEWS["boom"]),
+    "trails": _arena("Neon Grid", "\U0001f310", [FLOOR], deco="none", view="top",
+                     board=PREVIEWS["trails"]),
+    "quiz": _arena("Quiz Studio", "\U0001f3a4", [FLOOR], deco="none", view="show",
+                   board=PREVIEWS["quiz"]),
 }
 
 # The classic stage (still used before anyone has picked a game).
@@ -544,6 +575,8 @@ class Room:
     # Obstacle Dash: fake Tip Toe tiles not found yet; finishing order (also Lava Tower's summit)
     fakes: set[int] = field(default_factory=set)
     finishers: list[str] = field(default_factory=list)
+    # The non-platform games (Boom Maze, Light Trails, Brain Blitz): see GAMES
+    game: object | None = None
     # called with (mode, results) when a round ends; results are humans with a scoreboard key
     on_round_end: Callable[[str, list[dict]], None] | None = None
     _block_seq: int = 0
@@ -686,6 +719,8 @@ class Room:
             self.rope_next = now + ROPE_FIRST
         elif self.mode == "race":  # one tile of every Tip Toe pair is fake this round
             self.fakes = {pair[self.rng.randrange(2)] for pair in self.level["tiptoe"]}
+        if self.mode in GAMES:
+            self.game = GAMES[self.mode](self, now)
 
     def _reset_extras(self) -> None:
         self.panels, self.call_color, self.calls = [], None, 0
@@ -706,6 +741,7 @@ class Room:
         self._paint_clock = 0.0
         self.fakes = set()
         self.finishers = []
+        self.game = None
 
     def _end_round(self) -> None:
         self.state = "results"
@@ -1932,6 +1968,10 @@ class Room:
 
     def _update_bots(self, now: float, dt: float, events: list) -> None:
         playing = self.state == "playing"
+        if self.mode in GAMES:  # not a platformer: the game moves its own bots
+            if playing and self.game is not None:
+                self.game.update_bots(now, dt, events)
+            return
         for pid, bot in list(self.bots.items()):
             p = self.players[pid]
             stunned = now - p.last_bonked < STUN_SECONDS
@@ -2059,6 +2099,8 @@ class Room:
                 self._update_race(now, events)
             elif self.mode == "tower":
                 self._update_tower(now, dt, events)
+            elif self.game is not None:
+                self.game.update(now, dt, events)
         self._update_bots(now, dt, events)
         if self.tick(now):
             events.append({"t": "state", "room": self.snapshot(now)})
@@ -2109,4 +2151,12 @@ class Room:
             "elapsed": round(t - self.round_started, 2) if self.state == "playing" else None,
             "fakes": sorted(self.fakes),
             "finishers": list(self.finishers),
+            "game": self.game.snapshot(t) if self.game is not None else None,
         }
+
+    def game_msg(self, pid: str, msg: dict, now: float | None = None) -> list[dict]:
+        """A message for the non-platform game being played ({"t": "g", "k": ...})."""
+        now = time.monotonic() if now is None else now
+        if self.state != "playing" or self.game is None or pid not in self.players:
+            return []
+        return self.game.on_msg(pid, msg, now)

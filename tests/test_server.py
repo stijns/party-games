@@ -79,7 +79,7 @@ async def test_host_picks_mode_and_adds_bots(client):
     welcome = await a.receive_json()
     assert set(welcome["modes"]) == {"buttons", "potato", "crown", "rain", "color", "blocks",
                                      "star", "rope", "bumper", "crumble", "micro", "snowball",
-                                     "paint", "race", "tower"}
+                                     "paint", "race", "tower", "boom", "trails", "quiz"}
     assert set(welcome["arenas"]) == set(welcome["modes"])
     assert welcome["room"]["mode"] == "buttons"
 
@@ -215,3 +215,20 @@ async def test_account_header_wins_over_browser_id(client):
     assert (await b.receive_json())["key"] == k1
     await a.close()
     await b.close()
+
+
+async def test_game_input_for_the_top_down_games_is_routed_to_the_room(client):
+    a = await client.ws_connect("/ws")
+    await a.send_json({"t": "create", "name": "Ann"})
+    welcome = await a.receive_json()
+    assert welcome["modes"]["boom"]["view"] == "top" and welcome["arenas"]["boom"]["board"]["cols"]
+    await a.send_json({"t": "g", "k": "bomb"})          # not playing yet: ignored
+    await a.send_json({"t": "mode", "mode": "boom"})
+    await next_of(a, "state")
+    await a.send_json({"t": "start"})
+    st = await next_of(a, "state")
+    assert st["room"]["game"]["kind"] == "boom" and st["room"]["game"]["crates"]
+    await a.send_json({"t": "g", "k": "bomb"})
+    ev = await next_of(a, "g")
+    assert ev["k"] == "bomb" and ev["by"] == welcome["you"]
+    await a.close()

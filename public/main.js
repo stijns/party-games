@@ -4,6 +4,7 @@
 
 import * as retro from "./retro.js";
 import * as toon from "./toon.js";
+import * as arcade from "./arcade.js";
 
 const $ = (id) => document.getElementById(id);
 const W = 960, H = 540;
@@ -22,7 +23,7 @@ const state = {
   flash: 0,             // red flash when you get hit
   booms: [],            // hot potato explosions: {x,y,born}
   local: null,          // my physics body
-  keys: { left: false, right: false, jump: false, throw: false },
+  keys: { left: false, right: false, jump: false, throw: false, up: false, down: false, act: false },
   stream: null, micOn: true,
   peers: new Map(),     // id -> RTCPeerConnection
   confetti: [],
@@ -663,6 +664,9 @@ function onMessage(m) {
     case "state":
       applyRoom(m.room);
       break;
+    case "g": // Boom Maze, Light Trails, Brain Blitz (see arcade.js)
+      arcade.onEvent(m);
+      break;
     case "signal":
       onSignal(m.from, m.data);
       break;
@@ -690,6 +694,11 @@ function applyRoom(room) {
   const moved = arena && arena !== state.level;
   if (arena) state.level = arena;
   $("touch")?.classList.toggle("snow", room.mode === "snowball");
+  const view = state.modes[room.mode]?.view || "side";
+  $("touch")?.classList.toggle("top", view === "top");
+  $("touch")?.classList.toggle("show", view === "show");
+  const act = $("touch")?.querySelector(".throw-btn");
+  if (act) act.textContent = room.mode === "boom" ? "💣" : room.mode === "trails" ? "⚡" : "❄";
   state.room = { code: room.code, state: room.state, host: room.host, mode: room.mode, theme: room.theme || DEFAULT_THEME,
                  bomb: room.bomb, hill: room.hill, hillNext: room.hillNext, king: room.king,
                  sizzling: !!room.sizzling, frenzy: !!room.frenzy,
@@ -735,6 +744,7 @@ function applyRoom(room) {
     retro.glitch(250);
     sfx("go");
   }
+  arcade.onRoom(room, room.state === "playing" && prev !== "playing");
   renderStrip();
   renderOverlay();
   if (ended) {
@@ -903,6 +913,10 @@ function scoreLabel(p) {
     return p.out ? `out · ${p.score}` : `${"❤️".repeat(Math.max(0, p.lives ?? 3))} · ${p.score}`;
   }
   if (mode === "paint" && state.room.state === "playing") return `🖌️ ${p.score} tiles`;
+  if (mode === "boom" && state.room.state === "playing") {
+    return p.out ? `💥 out · ${p.score}` : `${"❤️".repeat(Math.max(0, p.lives ?? 2))} · ${p.score}`;
+  }
+  if (mode === "trails" && state.room.state === "playing" && p.out) return `💥 ${p.score}`;
   if (mode === "race" && state.room.state === "playing") {
     return p.done != null ? `🏁 ${ordinal(p.done + 1)} · ${p.score}` : `🚩 ${p.progress || 0}/${state.level.checkpoints?.length || 3} · ${p.score}`;
   }
@@ -918,7 +932,8 @@ const UNITS = { buttons: ["button", "buttons"], potato: ["blast survived", "blas
                 color: ["point", "points"], blocks: ["point", "points"], star: ["point", "points"],
                 rope: ["point", "points"], bumper: ["point", "points"], crumble: ["point", "points"],
                 micro: ["point", "points"], snowball: ["hit", "hits"], paint: ["tile", "tiles"],
-                race: ["point", "points"], tower: ["point", "points"] };
+                race: ["point", "points"], tower: ["point", "points"], boom: ["point", "points"],
+                trails: ["point", "points"], quiz: ["point", "points"] };
 
 // Host controls (game picker and bots) shown in the lobby and results cards.
 function hostControls(isHost) {
@@ -1117,9 +1132,17 @@ function escapeHtml(s) {
 // ---------------------------------------------------------------- input
 const KEYMAP = { ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right",
                  ArrowUp: "jump", KeyW: "jump", Space: "jump", KeyF: "throw", KeyJ: "throw", KeyX: "throw" };
+// The games seen from above also need up/down, and an action key (bomb / boost / quick draw).
+const KEYMAP2 = { ArrowUp: "up", KeyW: "up", ArrowDown: "down", KeyS: "down",
+                  Space: "act", KeyF: "act", KeyJ: "act", KeyX: "act", Enter: "act" };
 addEventListener("keydown", (e) => {
   if (!state.me || e.target.tagName === "INPUT") return;
   if (e.target.tagName === "BUTTON" && (e.code === "Space" || e.code === "Enter")) e.target.blur();
+  if (KEYMAP2[e.code]) {
+    state.keys[KEYMAP2[e.code]] = true;
+    if (arcade.viewOf(state.room?.mode)) e.preventDefault();
+  }
+  if (arcade.key(e)) { e.preventDefault(); return; } // e.g. 1-4 answer the quiz
   const k = KEYMAP[e.code];
   if (k) {
     e.preventDefault();
@@ -1129,8 +1152,12 @@ addEventListener("keydown", (e) => {
   const n = "1234".indexOf(e.key);
   if (n >= 0 && !e.repeat) send({ t: "emote", e: EMOTES[n] });
 });
-addEventListener("keyup", (e) => { const k = KEYMAP[e.code]; if (k) state.keys[k] = false; });
-addEventListener("blur", () => { state.keys = { left: false, right: false, jump: false, throw: false }; });
+addEventListener("keyup", (e) => {
+  const k = KEYMAP[e.code];
+  if (k) state.keys[k] = false;
+  if (KEYMAP2[e.code]) state.keys[KEYMAP2[e.code]] = false;
+});
+addEventListener("blur", () => { state.keys = { left: false, right: false, jump: false, throw: false, up: false, down: false, act: false }; });
 for (const b of document.querySelectorAll("#touch button")) {
   const k = b.dataset.key;
   b.addEventListener("pointerdown", (e) => {
@@ -1910,6 +1937,51 @@ function drawToonPlayer(p, t, isMe, { ghost, blinking, playing }) {
   }
   ctx.restore();
   if (playing && state.room.bomb === p.id) drawBomb(p.x + p.f * 26, p.y - 4, t, state.room.sizzling);
+}
+
+// Just a player's head (webcam face, robot or doodle) at (x, y), radius r, in the current
+// theme: the games seen from above and the quiz show draw people like this (arcade.js).
+function drawHead(g, p, x, y, r, t, isMe) {
+  if (T.toon) { toon.drawHead(g, p, t, { face: p.video, mirror: isMe, bot: p.bot }, x, y, r); return; }
+  const v = p.video, live = v && v.readyState >= 2 && v.videoWidth;
+  if (T.pixel) { // a square 16-bit portrait in a neon frame
+    const s = Math.round(r * 2 / 3) * 3, x0 = Math.round((x - s / 2) / 3) * 3, y0 = Math.round((y - s / 2) / 3) * 3;
+    g.fillStyle = "#0b0614"; g.fillRect(x0 - 6, y0 - 6, s + 12, s + 12);
+    g.fillStyle = p.color; g.fillRect(x0 - 3, y0 - 3, s + 6, s + 6);
+    const face = retro.pixelFace(p, v, isMe);
+    if (face) { g.save(); g.imageSmoothingEnabled = false; g.drawImage(face, x0, y0, s, s); g.restore(); return; }
+    g.fillStyle = p.bot ? "#2a2450" : "#1d0744"; g.fillRect(x0, y0, s, s);
+    g.fillStyle = p.bot ? "#5fffc8" : "#ffffff";
+    const e = Math.max(3, Math.round(s / 9 / 3) * 3);
+    g.fillRect(x0 + Math.round(s * 0.25), y0 + Math.round(s * 0.35), e, e * 2);
+    g.fillRect(x0 + Math.round(s * 0.62), y0 + Math.round(s * 0.35), e, e * 2);
+    g.fillRect(x0 + Math.round(s * 0.3), y0 + Math.round(s * 0.72), Math.round(s * 0.4), e);
+    return;
+  }
+  g.save();
+  g.translate(x, y);
+  g.save(); g.translate(2, 3); g.beginPath(); g.arc(0, 0, r, 0, 7); g.fillStyle = "rgba(43,34,51,.28)"; g.fill(); g.restore();
+  g.beginPath(); g.arc(0, 0, r, 0, 7);
+  g.lineWidth = 4; g.strokeStyle = "#fffaf0"; g.stroke(); g.fillStyle = p.color; g.fill();
+  g.beginPath(); g.arc(0, 0, r - 3, 0, 7); g.clip();
+  const fr = r - 3;
+  if (live) {
+    const s = Math.min(v.videoWidth, v.videoHeight);
+    if (isMe) g.scale(-1, 1);
+    g.drawImage(v, (v.videoWidth - s) / 2, (v.videoHeight - s) / 2, s, s, -fr, -fr, fr * 2, fr * 2);
+  } else if (p.bot) {
+    g.fillStyle = "#c9c4d6"; g.fillRect(-fr, -fr, fr * 2, fr * 2);
+    g.fillStyle = "#2b2233"; g.fillRect(-fr * 0.7, -fr * 0.4, fr * 1.4, fr * 0.6);
+    g.fillStyle = "#5fffb0";
+    for (const sx of [-1, 1]) g.fillRect(sx * fr * 0.3 - 3, -fr * 0.25, 6, 5);
+  } else {
+    g.fillStyle = "#fffaf0"; g.fillRect(-fr, -fr, fr * 2, fr * 2);
+    g.fillStyle = "#2b2233";
+    for (const sx of [-1, 1]) { g.beginPath(); g.ellipse(sx * fr * 0.33, -fr * 0.15, 3, 4, 0, 0, 7); g.fill(); }
+    g.strokeStyle = "#2b2233"; g.lineWidth = 2;
+    g.beginPath(); g.arc(0, fr * 0.2, fr * 0.3, 0.2, Math.PI - 0.2); g.stroke();
+  }
+  g.restore();
 }
 
 // Hot Potato: a cut-paper bomb with a sputtering fuse.
@@ -2986,6 +3058,7 @@ function drawConfetti(dt) {
 }
 
 function hudText(left) {
+  if (arcade.viewOf(state.room.mode)) return arcade.hud(left);
   const r = state.room, me = state.players.get(state.me);
   const clock = `⏱ ${Math.ceil(left)}s`;
   const alive = [...state.players.values()].filter((p) => !p.out).length;
@@ -3084,7 +3157,9 @@ let lastT = performance.now();
 function loop(t) {
   const dt = Math.min(0.033, (t - lastT) / 1000);
   lastT = t;
-  if (state.local) step(dt);
+  const flat = !!arcade.viewOf(state.room.mode); // a game seen from above, or the quiz show
+  if (flat) arcade.step(dt);
+  else if (state.local) step(dt);
   for (const [id, p] of state.players) {
     if (id === state.me) continue;
     // extrapolate a touch then ease toward the latest network position
@@ -3102,6 +3177,17 @@ function loop(t) {
     ctx.translate((Math.random() - 0.5) * state.shake, (Math.random() - 0.5) * state.shake);
     state.shake *= Math.pow(0.002, dt);
   } else state.shake = 0;
+  if (flat) {
+    state.cam.x = state.cam.y = 0;
+    arcade.draw(ctx, t, dt);
+    drawBooms(t);
+    drawConfetti(dt);
+    drawPops(t);
+    ctx.restore();
+    drawHud(t);
+    finishFrame(t);
+    return;
+  }
   updateCamera(dt);
   drawBackground(t);
   if (state.cam.y < 0 && !T.toon) { // the sky darkens as you climb out of the volcano
@@ -3146,11 +3232,28 @@ function loop(t) {
   drawProgress(t);
   drawCallTimer(t);
   drawMicro(t);
+  finishFrame(t);
+}
+
+// Banners on top of either kind of game, then the theme's post-processing.
+function finishFrame(t) {
   drawBanner(t);
   if (T.pixel) retro.postFX(ctx, t, W, H);
   if (ctx !== mainCtx) { toon.endFrame(mainCtx, W, H); ctx = mainCtx; }
   requestAnimationFrame(loop);
 }
+
+// The games that aren't platformers (arcade.js) borrow these.
+arcade.init({
+  state, send, sfx, announce, popText, burst, shake, say, nameOf, setScores, renderStrip,
+  head: drawHead, drawBomb: (x, y, t, hot) => drawBomb(x, y, t, hot),
+  glitch: (ms) => retro.glitch(ms), crisp: (g, fn) => toon.crisp(g, fn), themeKey: () => themeKey,
+});
+// Taps and clicks on the canvas (the quiz cards).
+canvas.addEventListener("pointerdown", (e) => {
+  const r = canvas.getBoundingClientRect();
+  if (arcade.click(((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H)) e.preventDefault();
+});
 
 // Dress the lobby page in the theme you last picked (or the default).
 setTheme(THEMES[localStorage.getItem("pp-art")] ? localStorage.getItem("pp-art") : DEFAULT_THEME);

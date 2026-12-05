@@ -7,7 +7,8 @@ turns on their webcam and **their face becomes their character's head**, so it
 feels like you're playing in the same room.
 
 - Make a room, share the 4-letter code (or the `?room=CODE` link), and up to 8 people join.
-- The host picks one of fifteen party games before each round. Inspired by Mario Party,
+- The host picks one of eighteen party games before each round: fifteen platformers, two
+  games **seen from above** and a **quiz show**. Inspired by Mario Party,
   Fall Guys, WarioWare and Pummel Party, and **every game has its own arena**: its own
   layout, physics and gadgets (springs, conveyor belts, ice, low gravity, a screen that
   wraps around, lava/water/void pits) and its own colour mood and backdrop.
@@ -72,7 +73,26 @@ feels like you're playing in the same room.
     4 s you get +3. +1 per metre climbed (a storey is 2 m), and reaching the summit
     first is worth +15 (then +10, +7…). Touch the lava and you're out. A meter at the side
     shows everyone's height and the lava.
-- Land on heads to stun people and **knock them back** in every game. Knocked-out players watch as ghosts.
+- **Not platformers** (their rules live in `maze.py`, `trails.py` and `quiz.py`, the
+  client side in `public/arcade.js`):
+  - 💥 **Boom Maze** (think Bomberman; seen from above): arrows / WASD to walk the maze,
+    **Space** (or F / J / the 💣 touch button) to drop a bomb. Bombs go off in a cross after
+    2.4 s, stop at walls and crates, and set off other bombs. Crates (+1 each) hide power-ups:
+    🔥 bigger blasts, 💣 more bombs at once, 👟 speed. Catch a rival in your flames for +3.
+    Two hearts each; the last one standing gets +5. In the last 34 seconds the maze closes
+    in, spiralling inwards (**HURRY UP!**), and a falling block knocks you out.
+  - 🏍️ **Light Trails** (light cycles; seen from above): your bike never stops and leaves a
+    wall behind it. Arrows steer, **Space** boosts (recharges in 4 s). Hit a wall or any
+    trail and you crash. A round is a series of heats: every crash scores +1 for everyone
+    still riding, the last rider of a heat gets +3, and the bikes speed up during a heat.
+  - 🧠 **Brain Blitz** (a quiz show): ten quick questions made up on the spot. Count the
+    animals in a stampede, quick sums, add up the dice, which fruit there's most of,
+    remember a sequence, spot what went missing, the colour a word is painted in, the
+    biggest number (drawn at the wrong size), and a quick draw (wait for green!). Answer
+    with **1–4** or tap a card. Right answers score 2, the first and second right answers
+    +2 / +1 extra; jumping the gun in the quick draw scores nothing. Everyone's webcam face
+    sits on a podium.
+- Land on heads to stun people and **knock them back** in every platform game. Knocked-out players watch as ghosts.
 - The lobby shows the picked game's arena behind the card, so you can walk around it before the round
   (in Obstacle Dash you can practise the whole course, hammers included).
 - **Party standings**: 1st/2nd/3rd place in a round earn 3/2/1 ⭐, and the stars add up
@@ -155,6 +175,11 @@ Without a camera you get a doodled face, and you still see everyone else's camer
   colour calls, ? blocks, the star, micro games, snowballs, paint and party points. Human movement
   is simulated on each client. `Room.update()` runs 20 times a second from the
   server's game loop.
+- `maze.py`, `trails.py` and `quiz.py` are the games that aren't platformers. Each keeps its
+  round in an object (`Room.game`, see `GAMES` in game.py) with `update`, `update_bots`,
+  `on_msg` (client messages `{"t": "g", ...}`) and `snapshot`; their events go out as
+  `{"t": "g", "k": ...}`. Light Trails and the quiz run fully on the server; in Boom Maze
+  you walk on your own client like in the platformers, and the server owns the bombs.
 - `bots.py` simulates bots on the server, using the same physics as the browser
   plus a small path-finder over the platforms (with each arena's physics). Their positions are relayed like a
   player's, so clients draw them like anyone else.
